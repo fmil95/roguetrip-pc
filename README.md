@@ -17,9 +17,9 @@ is a submodule in `decomp/`, on its `pc-port` branch, which has the port's chang
     cd roguetrip-pc
     git submodule update --init
     cmake -S . -B build -A Win32
-    cmake --build build --config Retail
+    cmake --build build --config Release
 
-This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Retail`.
+This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Release`.
 Start the launcher: it asks for the disc image, sets the video options and
 starts the game. It is a 32-bit program because the game keeps pointers in
 32-bit fields.
@@ -28,11 +28,12 @@ There are two builds:
 
 | | |
 | --- | --- |
-| `--config Retail` | optimized (`/O2`): the one to play |
+| `--config Release` | optimized (`/O2`): the one to play |
 | `--config Debug` | not optimized at all (`/Od`, what `-O0` is elsewhere), in `build/bin/Debug`: for stepping through the code |
 
-Both have debugging symbols and need the same C runtime. The first line of
-`roguetrip.log` says which one ran.
+Only Debug comes with `.pdb` and `.map` files, so only its crash reports in
+`roguetrip.log` have the names of the functions. The first line of the log says
+which build ran. Both need the same C runtime.
 
 ## Widescreen
 
