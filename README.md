@@ -92,8 +92,12 @@ It also closes the cracks the original shows between pieces of the ground.
 ## Skip Intros
 
 This setting of the launcher starts the game at the main menu (**Skip to Menu**),
-or in the first level of a one-player Vacation at medium difficulty, as Meat Wagon
-(**Skip to Game**). Quitting that game leads to the main menu.
+or straight in a one-player Vacation at medium difficulty (**Skip to Game**).
+Quitting that game leads to the main menu.
+
+With Skip to Game, **Level** is the level it starts in, and the Vacation goes on
+from there; **Auto Mercenary** is who you play as, also the bosses and the two
+bonus vehicles. Big Daddy exists only in Nuke York, so he starts there.
 
 ## How it is made
 

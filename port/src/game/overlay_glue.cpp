@@ -78,4 +78,22 @@ int rt_skip_intros(void)
     return psx_setting("skip_intros", 0);
 }
 
+int rt_start_car(void)
+{
+    int n = psx_setting("start_car", 0);
+
+    return n >= 0 && n < 17 && n != 11 ? n : 0; /* 11 is not on the disc */
+}
+
+int rt_start_level(void)
+{
+    int n = psx_setting("start_level", 0);
+
+    if (rt_start_car() == 14)
+    {
+        return 11; /* Big Daddy's model and movement are in NUKE.BIN */
+    }
+    return n >= 0 && n < 12 ? n : 0;
+}
+
 } /* extern "C" */

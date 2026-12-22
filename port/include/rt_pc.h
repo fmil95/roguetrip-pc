@@ -47,6 +47,9 @@ void rt_model_relocate(void *file);
 int rt_test_level(int level);
 /* skip_intros= in roguetrip.ini: 0 no, 1 to the main menu, 2 into a game. */
 int rt_skip_intros(void);
+/* The level and the car of the game that skip_intros=2 starts. */
+int rt_start_level(void);
+int rt_start_car(void);
 /* Hor+ (platform.c): the width of a level's 3D view, 320 without it, and
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);

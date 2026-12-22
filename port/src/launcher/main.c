@@ -16,6 +16,7 @@
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
  *   keyboard=1 | 2: the player the keyboard belongs to
  *   skip_intros=0 | 1 | 2: start with the intros, at the main menu, or in a game
+ *   start_level=0..11, start_car=0..16: that game's level and character, by the game's numbers
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -45,6 +46,8 @@ enum
     ID_STABLE,
     ID_KEYBOARD,
     ID_SKIP,
+    ID_LEVEL,
+    ID_CAR,
     ID_PLAY,
     ID_QUIT
 };
@@ -64,6 +67,20 @@ static const char *const keyboard_keys[] = {"1", "2"};
 static const char *const keyboard_names[] = {"Player 1", "Player 2"};
 static const char *const skip_keys[] = {"0", "1", "2"};
 static const char *const skip_names[] = {"Don't Skip", "Skip to Menu", "Skip to Game"};
+#define SKIP_TO_GAME 2
+static const char *const level_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"};
+static const char *const level_names[] = {"1. Xlax", "2. Daddywood", "3. The Maul", "4. Area 51", "5. Funtopia (bonus)",
+                                          "6. Neon Nightmare", "7. Eternal Acres", "8. So Cal", "9. Hellostone",
+                                          "10. Quake A Roni", "11. The Gulch (bonus)", "12. Nuke York"};
+#define LEVELS 12
+/* 11, Cycle Babe, has a name in the game but no files on the disc */
+static const char *const car_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "13", "14", "15", "16"};
+static const char *const car_names[] = {"Meat Wagon", "Destroying Angel", "Pyro", "Biohazard", "Intruder", "Ozone",
+                                        "Bitchin' Wheels", "Rock N' Rule", "Gator Bait", "Sidewinder", "Vermin", "Goliath",
+                                        "Nightshade", "Big Daddy (only in Nuke York)", "Alien Saucer", "Helicopter"};
+#define CARS 16
+#define BIG_DADDY 13 /* he is part of Nuke York: no other level has his code */
+#define NUKE_YORK 11
 static const char *const scale_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
 static const char *const scale_names[] = {"Auto (from the resolution)", "Native (1x)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
 
@@ -82,7 +99,8 @@ static char exe_dir[MAX_PATH];
 
 static HWND display_box, resolution_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
-static HWND skip_box;
+static HWND skip_box, level_box, car_box;
+static int starting; /* the game was started and its window is not there yet */
 static HWND scaling_box, filter_box, antialias_box;
 static HWND keyboard_box;
 static HFONT ui_font;
@@ -207,7 +225,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "vsync=", 6) == 0 || strncmp(line, "keyboard=", 9) == 0 ||
                 strncmp(line, "scaling=", 8) == 0 || strncmp(line, "filter=", 7) == 0 ||
                 strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0 ||
-                strncmp(line, "skip_intros=", 12) == 0)
+                strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "start_level=", 12) == 0 ||
+                strncmp(line, "start_car=", 10) == 0)
             {
                 continue;
             }
@@ -240,6 +259,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
             picked(antialias_box, antialias_keys), checked(stable_check));
     fprintf(f, "keyboard=%s\nskip_intros=%s\n", picked(keyboard_box, keyboard_keys), picked(skip_box, skip_keys));
+    fprintf(f, "start_level=%s\nstart_car=%s\n", picked(level_box, level_keys), picked(car_box, car_keys));
     fclose(f);
     return 1;
 }
@@ -276,6 +296,23 @@ static void fill_box(HWND box, const char *const *names, const char *const *keys
 
 static void update_enabled(void)
 {
+    static int level_before = -1; /* the level chosen before Big Daddy */
+    int game = SendMessageA(skip_box, CB_GETCURSEL, 0, 0) == SKIP_TO_GAME;
+    int daddy = SendMessageA(car_box, CB_GETCURSEL, 0, 0) == BIG_DADDY;
+
+    if (daddy && level_before < 0)
+    {
+        level_before = (int)SendMessageA(level_box, CB_GETCURSEL, 0, 0);
+        SendMessageA(level_box, CB_SETCURSEL, NUKE_YORK, 0);
+    }
+    else if (!daddy && level_before >= 0)
+    {
+        SendMessageA(level_box, CB_SETCURSEL, level_before, 0);
+        level_before = -1;
+    }
+    /* the menus ask for these themselves */
+    EnableWindow(level_box, game && !daddy);
+    EnableWindow(car_box, game);
     /* the software renderer draws at the PS1's own resolution */
     EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     EnableWindow(filter_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
@@ -362,6 +399,8 @@ static void fill_controls(void)
 
     fill_box(keyboard_box, keyboard_names, keyboard_keys, 2, "keyboard");
     fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros");
+    fill_box(level_box, level_names, level_keys, LEVELS, "start_level");
+    fill_box(car_box, car_names, car_keys, CARS, "start_car");
     update_enabled();
 }
 
@@ -503,6 +542,7 @@ static void play(HWND hwnd)
      * the display mode takes a while), so keys went there: Enter in the
      * Explorer window the launcher was started from ran it again. */
     AllowSetForegroundWindow(pi.dwProcessId);
+    starting = 1;
     {
         /* messages keep flowing meanwhile: the game's display mode change
          * waits for every window to take its WM_DISPLAYCHANGE */
@@ -530,6 +570,7 @@ static void play(HWND hwnd)
     }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    starting = 0;
     DestroyWindow(hwnd);
 }
 
@@ -573,14 +614,18 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 98, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 166, 0);
     add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 356, 90, 20, 0);
     keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 352, cw, 200, ID_KEYBOARD);
     add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 390, 90, 20, 0);
     skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 386, cw, 200, ID_SKIP);
+    add(hwnd, "STATIC", "Level", SS_LEFT, lx, 424, 90, 20, 0);
+    level_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 340, ID_LEVEL);
+    add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 458, 94, 20, 0);
+    car_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_CAR);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 438, 90, 28, ID_PLAY);
-    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 438, 90, 28, ID_QUIT);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 506, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 506, 90, 28, ID_QUIT);
     fill_controls();
 }
 
@@ -591,11 +636,23 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_CREATE:
             create_controls(hwnd);
             return 0;
+        case WM_CLOSE:
+            if (starting)
+            {
+                return 0; /* it closes by itself */
+            }
+            break;
         case WM_COMMAND:
+            if (starting)
+            {
+                return 0; /* the second click of a double one started a second game */
+            }
             switch (LOWORD(wp))
             {
                 case ID_DISPLAY:
                 case ID_RENDERER:
+                case ID_SKIP:
+                case ID_CAR:
                     if (HIWORD(wp) == CBN_SELCHANGE)
                     {
                         update_enabled();
@@ -663,7 +720,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(480));
+    SetRect(&rc, 0, 0, scale(376), scale(548));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);
