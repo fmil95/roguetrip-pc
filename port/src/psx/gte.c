@@ -852,6 +852,21 @@ void psx_exact_mtc2(int r, const PsxExact *e)
     }
 }
 
+void psx_exact_ldsxy3(const void *a, const void *b, const void *c)
+{
+    const uint32_t *w[3];
+    int i;
+
+    w[0] = a;
+    w[1] = b;
+    w[2] = c;
+    psx_gte_ldsxy3(*w[0], *w[1], *w[2]);
+    for (i = 0; i < 3; i++)
+    {
+        psx_exact_load(w[i], *w[i], &g.exact[i]);
+    }
+}
+
 /* gtedraw.s splits a near polygon at an edge's middle, rounded to whole units:
  * off the edge its unsplit neighbour draws, leaving pinholes between them. */
 void psx_exact_middle(const void *a, const void *b)

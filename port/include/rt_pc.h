@@ -49,6 +49,11 @@ int rt_test_level(int level);
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);
 __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
+/* Stable geometry (psxpc.h) */
+__declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
+__declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);
+__declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
+__declspec(dllimport) int psx_exact_has(const void *p);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

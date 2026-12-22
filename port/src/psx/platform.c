@@ -16,6 +16,8 @@
 #include "psx_internal.h"
 #include "psxpc.h"
 
+#define GAME_TITLE "Rogue Trip: Vacation 2012"
+
 /* What primitive links are offsets from (libgpu.h). */
 __declspec(dllexport) u_char *psx_prim_base;
 
@@ -68,7 +70,7 @@ void psx_fatal(const char *fmt, ...)
         display_changed = 0;
         ShowWindow(window, SW_MINIMIZE);
     }
-    MessageBoxA(NULL, buf, "Rogue Trip", MB_ICONERROR | MB_OK);
+    MessageBoxA(NULL, buf, GAME_TITLE, MB_ICONERROR | MB_OK);
     quit(1);
 }
 
@@ -118,7 +120,7 @@ static int render_scale = 4; /* scale=: VRAM resolution for it, 0 = from the scr
 int psx_wide_w;
 int psx_vram_h = 512;
 int psx_vram_ymask = 511;
-int psx_opt_pillarbox = 1;
+int psx_opt_pillarbox = -1; /* not given: on in fullscreen, off elsewhere */
 int psx_opt_dither = 1;
 int psx_opt_vsync = 1;
 int psx_opt_bilinear = 0;
@@ -241,6 +243,10 @@ static void load_config(int argc, char **argv)
             }
         }
         fclose(f);
+    }
+    if (psx_opt_pillarbox < 0)
+    {
+        psx_opt_pillarbox = display_mode == DISPLAY_FULLSCREEN;
     }
     if (disc_path[0] == 0)
     {
@@ -545,7 +551,7 @@ static void create_window(void)
     {
         AdjustWindowRect(&rc, style, FALSE);
     }
-    window = CreateWindowExA(ex, "RogueTripPC", "Rogue Trip", style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
+    window = CreateWindowExA(ex, "RogueTripPC", GAME_TITLE, style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
                              NULL, wc.hInstance, NULL);
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);

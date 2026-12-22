@@ -36,7 +36,6 @@ enum
     ID_SCALING,
     ID_RENDERER,
     ID_SCALE,
-    ID_PILLARBOX,
     ID_DITHER,
     ID_VSYNC,
     ID_FILTER,
@@ -47,8 +46,8 @@ enum
     ID_QUIT
 };
 
-static const char *const display_keys[] = {"fullscreen", "windowed", "borderless", "horplus"};
-static const char *const display_names[] = {"Fullscreen", "Windowed", "Borderless", "Hor+ (widescreen)"};
+static const char *const display_keys[] = {"fullscreen", "horplus", "windowed", "borderless"};
+static const char *const display_names[] = {"Fullscreen", "Hor+", "Windowed", "Borderless"};
 #define DISPLAYS 4
 static const char *const renderer_keys[] = {"software", "hardware"};
 static const char *const renderer_names[] = {"Software", "Hardware (Direct3D 11)"};
@@ -73,8 +72,11 @@ static int mode_count;
 
 static char ini_path[MAX_PATH];
 static char exe_dir[MAX_PATH];
+#define DEFAULT_DISPLAY 2 /* windowed */
+#define TITLE "Rogue Trip: Vacation 2012"
+
 static HWND display_box, resolution_box, renderer_box, scale_box;
-static HWND pillarbox_check, dither_check, vsync_check, stable_check;
+static HWND dither_check, vsync_check, stable_check;
 static HWND scaling_box, filter_box, antialias_box;
 static HWND keyboard_box;
 static HFONT ui_font;
@@ -226,8 +228,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     {
         fprintf(f, "disc=%s\n", disc);
     }
-    fprintf(f, "display=%s\nresolution=%s\nrenderer=%s\nscale=%s\npillarbox=%d\ndither=%d\nvsync=%d\n", display,
-            resolution, renderer, scale_key, checked(pillarbox_check), checked(dither_check), checked(vsync_check));
+    fprintf(f, "display=%s\nresolution=%s\nrenderer=%s\nscale=%s\ndither=%d\nvsync=%d\n", display,
+            resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
             picked(antialias_box, antialias_keys), checked(stable_check));
     fprintf(f, "keyboard=%s\n", picked(keyboard_box, keyboard_keys));
@@ -288,7 +290,7 @@ static void fill_controls(void)
         SendMessageA(display_box, CB_ADDSTRING, 0, (LPARAM)display_names[i]);
     }
     ini_get("display", value, sizeof(value));
-    SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, DISPLAYS, value, 1), 0);
+    SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, DISPLAYS, value, DEFAULT_DISPLAY), 0);
 
     memset(&cur, 0, sizeof(cur));
     cur.dmSize = sizeof(cur);
@@ -345,9 +347,7 @@ static void fill_controls(void)
     ini_get("stable_geometry", value, sizeof(value));
     SendMessageA(stable_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
 
-    /* all three on unless roguetrip.ini says 0 */
-    ini_get("pillarbox", value, sizeof(value));
-    SendMessageA(pillarbox_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+    /* both on unless roguetrip.ini says 0 */
     ini_get("dither", value, sizeof(value));
     SendMessageA(dither_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
     ini_get("vsync", value, sizeof(value));
@@ -416,7 +416,7 @@ static int ask_for_disc(HWND hwnd, char *disc, int size)
                  "Choose OK to look for it.",
                  disc);
     }
-    if (MessageBoxA(hwnd, msg, "Rogue Trip", MB_ICONWARNING | MB_OKCANCEL) != IDOK)
+    if (MessageBoxA(hwnd, msg, TITLE, MB_ICONWARNING | MB_OKCANCEL) != IDOK)
     {
         return 0;
     }
@@ -475,9 +475,9 @@ static void play(HWND hwnd)
     {
         return;
     }
-    if (!ini_save(disc, display_keys[d < 0 ? 1 : d], resolution, renderer_keys[r < 0 ? 0 : r], scale_keys[s < 0 ? 0 : s]))
+    if (!ini_save(disc, display_keys[d < 0 ? DEFAULT_DISPLAY : d], resolution, renderer_keys[r < 0 ? 0 : r], scale_keys[s < 0 ? 0 : s]))
     {
-        MessageBoxA(hwnd, "Could not write roguetrip.ini.", "Rogue Trip", MB_ICONERROR | MB_OK);
+        MessageBoxA(hwnd, "Could not write roguetrip.ini.", TITLE, MB_ICONERROR | MB_OK);
         return;
     }
     snprintf(exe, sizeof(exe), "%sroguetrip.exe", exe_dir);
@@ -485,7 +485,7 @@ static void play(HWND hwnd)
     si.cb = sizeof(si);
     if (!CreateProcessA(exe, NULL, NULL, NULL, FALSE, 0, NULL, exe_dir, &si, &pi))
     {
-        MessageBoxA(hwnd, "Could not start roguetrip.exe.", "Rogue Trip", MB_ICONERROR | MB_OK);
+        MessageBoxA(hwnd, "Could not start roguetrip.exe.", TITLE, MB_ICONERROR | MB_OK);
         return;
     }
     /* Stay up, and so in the foreground, until the game's window exists:
@@ -539,7 +539,7 @@ static void create_controls(HWND hwnd)
     const int lx = 24, cx = 120, cw = 220, row = 34;
     int y = 40;
 
-    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 332, 0);
+    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 306, 0);
     add(hwnd, "STATIC", "Display", SS_LEFT, lx, y + 4, 90, 20, 0);
     display_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_DISPLAY);
     y += row;
@@ -555,11 +555,9 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Internal res.", SS_LEFT, lx, y + 4, 90, 20, 0);
     scale_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 300, ID_SCALE);
     y += row;
-    pillarbox_check = add(hwnd, "BUTTON", "Pillarboxing", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_PILLARBOX);
-    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_DITHER);
-    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_VSYNC);
-    y += 26;
-    stable_check = add(hwnd, "BUTTON", "Stable Geometry", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 200, 20, ID_STABLE);
+    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_DITHER);
+    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
+    stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_STABLE);
     y += row;
     add(hwnd, "STATIC", "Filtering", SS_LEFT, lx, y + 4, 90, 20, 0);
     filter_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_FILTER);
@@ -567,12 +565,12 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 352, 352, 64, 0);
-    add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 382, 90, 20, 0);
-    keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 378, cw, 200, ID_KEYBOARD);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 64, 0);
+    add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 356, 90, 20, 0);
+    keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 352, cw, 200, ID_KEYBOARD);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 430, 90, 28, ID_PLAY);
-    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 430, 90, 28, ID_QUIT);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 404, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 404, 90, 28, ID_QUIT);
     fill_controls();
 }
 
@@ -655,9 +653,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(472));
+    SetRect(&rc, 0, 0, scale(376), scale(446));
     AdjustWindowRect(&rc, style, FALSE);
-    hwnd = CreateWindowA("RogueTripLauncher", "Rogue Trip", style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
+    hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);
     ShowWindow(hwnd, show);
 

@@ -85,6 +85,23 @@ void psx_exact_copy(const void *dst, const void *src)
     psx_exact_store(dst, *(const uint32_t *)dst, &e);
 }
 
+void psx_exact_moved(const void *dst, const void *src)
+{
+    uint32_t was = *(const uint32_t *)src, now = *(const uint32_t *)dst;
+    PsxExact e;
+
+    psx_exact_load(src, was, &e);
+    psx_exact_move(&e, was, now);
+    psx_exact_store(dst, now, &e);
+}
+
+int psx_exact_has(const void *p)
+{
+    PsxExact e;
+
+    return psx_exact_load(p, *(const uint32_t *)p, &e);
+}
+
 /* The game moved a vertex held in a register by whole pixels. */
 void psx_exact_move(PsxExact *e, uint32_t was, uint32_t now)
 {

@@ -41,6 +41,12 @@ PSXAPI void psx_exact_store(const void *p, unsigned int word, const PsxExact *e)
 PSXAPI int psx_exact_load(const void *p, unsigned int word, PsxExact *e);
 /* *dst was copied from *src. */
 PSXAPI void psx_exact_copy(const void *dst, const void *src);
+/* *dst is *src moved by whole pixels. */
+PSXAPI void psx_exact_moved(const void *dst, const void *src);
+/* gte_ldsxy3 of the words at a, b and c. */
+PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
+/* Whether the word at p has an exact position. */
+PSXAPI int psx_exact_has(const void *p);
 PSXAPI void psx_exact_move(PsxExact *e, unsigned int was, unsigned int now);
 /* The GTE's SXY register r (12 to 14) was read, or written. */
 PSXAPI void psx_exact_mfc2(int r, PsxExact *e);

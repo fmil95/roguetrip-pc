@@ -40,7 +40,10 @@ Both have debugging symbols and need the same C runtime. The first line of
 screen in which the levels show more at the sides, at the same height, instead
 of being stretched or having bars. It follows the shape of the screen (16:9,
 16:10, 21:9...) and works with both renderers and with split screen. The menus
-and movies were drawn for 4:3 and stay so, with bars, unless Pillarboxing is off.
+and movies were drawn for 4:3 and are stretched to the screen.
+
+Fullscreen keeps the game's own 4:3 shape, with bars at the sides. Windowed and
+Borderless stretch it to the window.
 
 ## Controls
 
@@ -102,6 +105,8 @@ found.
 `roguetrip.ini` is next to the program; the launcher writes it. Not in the launcher:
 
 - `level=0` to `11`: start that level, whatever is chosen
+- `pillarbox=0` or `1`: without or with the bars that keep 4:3, whatever the
+  display; the launcher takes this line out again
 - `horplus=1`: Hor+ with any `display=`, for the shape that `resolution=` has
 - `dump=N`: save every Nth frame as a `.bmp`
 - `trace=1`: log where each second's time went
