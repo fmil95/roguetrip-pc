@@ -48,8 +48,7 @@ enum
     ID_SKIP,
     ID_LEVEL,
     ID_CAR,
-    ID_PLAY,
-    ID_QUIT
+    ID_PLAY
 };
 
 static const char *const display_keys[] = {"fullscreen", "horplus", "windowed", "borderless"};
@@ -589,6 +588,9 @@ static void create_controls(HWND hwnd)
     int y = 40;
 
     add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 306, 0);
+    add(hwnd, "STATIC", "Renderer", SS_LEFT, lx, y + 4, 90, 20, 0);
+    renderer_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_RENDERER);
+    y += row;
     add(hwnd, "STATIC", "Display", SS_LEFT, lx, y + 4, 90, 20, 0);
     display_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_DISPLAY);
     y += row;
@@ -598,15 +600,12 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Scaling", SS_LEFT, lx, y + 4, 90, 20, 0);
     scaling_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_SCALING);
     y += row;
-    add(hwnd, "STATIC", "Renderer", SS_LEFT, lx, y + 4, 90, 20, 0);
-    renderer_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_RENDERER);
-    y += row;
     add(hwnd, "STATIC", "Internal res.", SS_LEFT, lx, y + 4, 90, 20, 0);
     scale_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 300, ID_SCALE);
     y += row;
-    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_DITHER);
+    stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_STABLE);
     vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
-    stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_STABLE);
+    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_DITHER);
     y += row;
     add(hwnd, "STATIC", "Filtering", SS_LEFT, lx, y + 4, 90, 20, 0);
     filter_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_FILTER);
@@ -624,8 +623,7 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 458, 94, 20, 0);
     car_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_CAR);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 506, 90, 28, ID_PLAY);
-    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 506, 90, 28, ID_QUIT);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 506, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -662,8 +660,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 case IDOK:
                     play(hwnd);
                     break;
-                case ID_QUIT:
-                case IDCANCEL:
+                case IDCANCEL: /* Escape */
                     DestroyWindow(hwnd);
                     break;
             }
