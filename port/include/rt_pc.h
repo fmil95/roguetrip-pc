@@ -49,6 +49,12 @@ int rt_test_level(int level);
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);
 __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
+/* Keys that are no single button (psxpc.h) */
+#define PSX_KEY_JUMP        1
+#define PSX_KEY_SHIELD      2
+#define PSX_KEY_WEAPON_UP   4
+#define PSX_KEY_WEAPON_DOWN 8
+__declspec(dllimport) unsigned int psx_shortcuts(int port);
 /* Stable geometry (psxpc.h) */
 __declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);

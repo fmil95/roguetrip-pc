@@ -53,16 +53,26 @@ An XInput controller is a DualShock, with vibration. The keyboard:
 | PlayStation | Keys |
 | --- | --- |
 | D-pad | arrows or WASD |
-| Cross | K, Space |
+| Cross | K, and Space in the menus |
 | Square | J, left Shift |
 | Circle | L, left Ctrl |
 | Triangle | I, Backspace, Esc |
 | L1 / R1 | Q / E |
-| L2 / R2 | Z / C |
+| L2 / R2 | Z / C, or the right / left mouse button |
 | Start / Select | Enter / Tab |
 
+And in a level:
+
+| | |
+| --- | --- |
+| Left mouse button | machine gun |
+| Right mouse button | special weapon |
+| Mouse wheel | next or previous weapon, as E and Q |
+| Space | jump (L1 + R1) |
+| Right Shift | energy shield, without its button combination |
+
 With one controller and the keyboard, two can play: set Keyboard to Player 2 in
-the launcher.
+the launcher. The mouse goes with the keyboard.
 
 ## How it is made
 

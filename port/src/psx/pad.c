@@ -13,6 +13,7 @@
 
 #include "libpad.h"
 #include "psx_internal.h"
+#include "psxpc.h"
 
 /* PS1 button bits, as read from buffer bytes 2-3 (active low). */
 enum
@@ -33,6 +34,7 @@ enum
     PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000,
     PAD_SQUARE = 0x8000,
+    PAD_SPACE = 0x10000, /* Space as Cross, apart from the K key */
 };
 
 static u_char *pad_buf[2];
@@ -51,23 +53,142 @@ static const struct
     {VK_RIGHT, PAD_RIGHT},    {'D', PAD_RIGHT},
     {'I', PAD_TRIANGLE},      {VK_BACK, PAD_TRIANGLE}, {VK_ESCAPE, PAD_TRIANGLE},
     {'J', PAD_SQUARE},        {VK_LSHIFT, PAD_SQUARE},
-    {'K', PAD_CROSS},         {VK_SPACE, PAD_CROSS},
+    {'K', PAD_CROSS},
     {'L', PAD_CIRCLE},        {VK_LCONTROL, PAD_CIRCLE},
     {'Q', PAD_L1},            {'E', PAD_R1},
     {'Z', PAD_L2},            {'C', PAD_R2},
     {VK_RETURN, PAD_START},   {VK_TAB, PAD_SELECT},
 };
 
-/* Lets go of every key, when the window loses the keyboard. */
+/* ---- mouse, and keys that do what took several buttons ---------------------- */
+
+/* The left button is R2 (machine gun), the right one L2 (special weapon). A
+ * quick click lasts long enough for the game to see it. */
+#define CLICK_BLANKS 5
+static const unsigned mouse_bit[2] = {PAD_R2, PAD_L2};
+static volatile int mouse_down[2], mouse_left[2];
+
+/* The rest goes to the game directly, once a frame of a level
+ * (psx_shortcuts): Space jumps, right Shift is the energy shield, and the
+ * wheel changes weapon. */
+static volatile LONG jump_down, jump_hit, shield_down, shield_hit, wheel;
+static volatile unsigned playing_at; /* when the game last asked, or 0 */
+
+static int playing(void)
+{
+    return playing_at != 0 && psx_vblank_count - playing_at < 15;
+}
+
+void psx_pad_mouse(int button, int down)
+{
+    mouse_down[button] = down;
+    if (down)
+    {
+        mouse_left[button] = CLICK_BLANKS;
+    }
+}
+
+/* notches: away from the player is positive */
+void psx_pad_wheel(int notches)
+{
+    LONG w = wheel;
+
+    if (!playing())
+    {
+        return;
+    }
+    w = (w > 0) == (notches > 0) ? w + notches : notches;
+    InterlockedExchange(&wheel, w > 3 ? 3 : w < -3 ? -3 : w);
+}
+
+static int keyboard_port(void)
+{
+    static int port = -1;
+
+    if (port < 0)
+    {
+        port = psx_setting("keyboard", 1) == 2 ? 1 : 0;
+    }
+    return port;
+}
+
+unsigned int psx_shortcuts(int port)
+{
+    static int turned; /* the wheel's last notch: the game wants a gap before the next */
+    unsigned r = 0;
+    LONG w;
+
+    if (port != keyboard_port())
+    {
+        return 0;
+    }
+    if (!playing())
+    {
+        jump_hit = shield_hit = wheel = 0;
+    }
+    playing_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
+    if (InterlockedExchange(&jump_hit, 0) || jump_down)
+    {
+        r |= PSX_KEY_JUMP;
+    }
+    if (InterlockedExchange(&shield_hit, 0))
+    {
+        r |= PSX_KEY_SHIELD;
+    }
+    w = wheel;
+    if (turned || w == 0)
+    {
+        turned = 0;
+    }
+    else
+    {
+        turned = 1;
+        r |= w > 0 ? PSX_KEY_WEAPON_UP : PSX_KEY_WEAPON_DOWN;
+        InterlockedExchangeAdd(&wheel, w > 0 ? -1 : 1);
+    }
+    return r;
+}
+
+/* Lets go of everything, when the window loses the keyboard. */
 void psx_pad_release(void)
 {
     keys = 0;
+    mouse_down[0] = mouse_down[1] = 0;
+    jump_down = shield_down = 0;
 }
 
 void psx_pad_key(int vk, int down)
 {
     int i;
 
+    if (vk == VK_SPACE)
+    {
+        /* Cross in the menus. What it is stays so until it is let go. */
+        if (!down)
+        {
+            jump_down = 0;
+            keys &= ~PAD_SPACE;
+        }
+        else if (!jump_down && !(keys & PAD_SPACE))
+        {
+            if (playing())
+            {
+                jump_down = jump_hit = 1;
+            }
+            else
+            {
+                keys |= PAD_SPACE;
+            }
+        }
+    }
+    if (vk == VK_RSHIFT)
+    {
+        if (down && !shield_down)
+        {
+            shield_hit = 1;
+        }
+        shield_down = down;
+    }
     for (i = 0; i < (int)(sizeof(keymap) / sizeof(keymap[0])); i++)
     {
         if (keymap[i].vk == vk)
@@ -253,16 +374,25 @@ int PadSetActAlign(int port, unsigned char *data)
 void psx_pad_vblank(void)
 {
     static int absent[2]; /* asking for a missing controller is slow: not at every blank */
-    static int keyboard;  /* the port the keyboard is on, from 1 */
-    int port;
+    int keyboard;         /* the port the keyboard is on, from 1 */
+    unsigned mouse = 0;
+    int port, i;
 
     if (!pad_started)
     {
         return;
     }
-    if (keyboard == 0)
+    keyboard = keyboard_port() + 1;
+    for (i = 0; i < 2; i++)
     {
-        keyboard = psx_setting("keyboard", 1) == 2 ? 2 : 1;
+        if (mouse_down[i] || mouse_left[i] > 0)
+        {
+            mouse |= mouse_bit[i];
+        }
+        if (mouse_left[i] > 0)
+        {
+            mouse_left[i]--;
+        }
     }
     for (port = 0; port < 2; port++)
     {
@@ -291,7 +421,7 @@ void psx_pad_vblank(void)
         bits |= scripted_buttons(port, &plugged);
         if (port == keyboard - 1)
         {
-            bits |= keys;
+            bits |= (keys & 0xFFFF) | mouse | (keys & PAD_SPACE ? PAD_CROSS : 0);
         }
         if (!connected && !plugged)
         {

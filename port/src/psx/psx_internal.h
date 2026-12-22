@@ -184,6 +184,8 @@ void psx_audio_start(void);
 
 /* ---- pad.c --------------------------------------------------------------- */
 void psx_pad_key(int vk, int down);
+void psx_pad_mouse(int button, int down); /* 0 left, 1 right */
+void psx_pad_wheel(int notches);
 void psx_pad_release(void);
 
 /* ---- libapi.c (events) ----------------------------------------------------- */

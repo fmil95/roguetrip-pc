@@ -28,6 +28,14 @@ PSXAPI int psx_read_disc_file(const char *name, unsigned int offset, void *dst, 
 /* The number after `key=` in roguetrip.ini, or `fallback`. */
 PSXAPI int psx_setting(const char *key, int fallback);
 
+/* What the keyboard and the mouse ask for that is no single button of the
+ * controller at `port` (pad.c). The game asks once a frame of a level. */
+#define PSX_KEY_JUMP        1 /* as long as it is held */
+#define PSX_KEY_SHIELD      2
+#define PSX_KEY_WEAPON_UP   4
+#define PSX_KEY_WEAPON_DOWN 8
+PSXAPI unsigned int psx_shortcuts(int port);
+
 /* Stable geometry (exact.c): the exact position and depth of a projected
  * vertex, kept beside its packed 16-bit x, y (`word`). */
 typedef struct PsxExact

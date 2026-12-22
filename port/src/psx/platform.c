@@ -430,6 +430,32 @@ static void pad_key(WPARAM vk, LPARAM lp, int down)
     psx_pad_key((int)vk, down);
 }
 
+/* Outside a window the pointer stays on the game's screen: a click on another
+ * one would leave the game. */
+static void hold_pointer(HWND hwnd, int on)
+{
+    RECT rc;
+
+    if (display_mode != DISPLAY_WINDOWED)
+    {
+        ClipCursor(on && GetWindowRect(hwnd, &rc) ? &rc : NULL);
+    }
+}
+
+static void pad_mouse(HWND hwnd, int button, int down, WPARAM held)
+{
+    if (down)
+    {
+        hold_pointer(hwnd, 1);
+        SetCapture(hwnd); /* to hear of its release outside the window too */
+    }
+    psx_pad_mouse(button, down);
+    if (!(held & (MK_LBUTTON | MK_RBUTTON)))
+    {
+        ReleaseCapture();
+    }
+}
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -473,7 +499,45 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_SYSKEYUP:
             pad_key(wp, lp, 0);
             return 0;
+        case WM_MOUSEACTIVATE:
+            /* the click that brings the game to the front does not shoot */
+            if (LOWORD(lp) == HTCLIENT)
+            {
+                return MA_ACTIVATEANDEAT;
+            }
+            break;
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+            pad_mouse(hwnd, 0, msg == WM_LBUTTONDOWN, wp);
+            return 0;
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+            pad_mouse(hwnd, 1, msg == WM_RBUTTONDOWN, wp);
+            return 0;
+        case WM_CAPTURECHANGED:
+            if ((HWND)lp != hwnd)
+            {
+                psx_pad_mouse(0, 0);
+                psx_pad_mouse(1, 0);
+            }
+            return 0;
+        case WM_MOUSEWHEEL:
+        {
+            static int turned; /* fine wheels send parts of a notch */
+
+            turned += (short)HIWORD(wp);
+            if (turned / WHEEL_DELTA != 0)
+            {
+                psx_pad_wheel(turned / WHEEL_DELTA);
+                turned %= WHEEL_DELTA;
+            }
+            return 0;
+        }
+        case WM_SETFOCUS:
+            hold_pointer(hwnd, 1);
+            break;
         case WM_KILLFOCUS:
+            hold_pointer(hwnd, 0);
             psx_pad_release();
             break;
         case WM_PAINT:
