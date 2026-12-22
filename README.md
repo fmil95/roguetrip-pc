@@ -1,0 +1,97 @@
+# Rogue Trip: Vacation 2012, PC port
+
+A native Windows build of the PlayStation game (USA, SLUS-00643), made from its
+[decompilation](https://github.com/fmil95/roguetrip-decomp). The game's own C++
+is compiled for x86 and linked to a new implementation of the PlayStation
+libraries. There is no PS1 CPU, GPU, GTE or memory map underneath.
+
+You need your own disc image (`.cue` with its `.bin`). Nothing from the game is
+included here.
+
+## Building
+
+Visual Studio 2022 (C++ desktop workload), CMake and Python 3. The decompilation
+is a submodule in `decomp/`, on its `pc-port` branch, which has the port's changes.
+
+    git clone https://github.com/fmil95/roguetrip-pc
+    cd roguetrip-pc
+    git submodule update --init
+    cmake -S . -B build -A Win32
+    cmake --build build --config Release
+
+This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Release`.
+Start the launcher: it asks for the disc image, sets the video options and
+starts the game. It is a 32-bit program because the game keeps pointers in
+32-bit fields.
+
+## Controls
+
+An XInput controller is a DualShock, with vibration. The keyboard:
+
+| PlayStation | Keys |
+| --- | --- |
+| D-pad | arrows or WASD |
+| Cross | K, Space |
+| Square | J, left Shift |
+| Circle | L, left Ctrl |
+| Triangle | I, Backspace, Esc |
+| L1 / R1 | Q / E |
+| L2 / R2 | Z / C |
+| Start / Select | Enter / Tab |
+
+With one controller and the keyboard, two can play: set Keyboard to Player 2 in
+the launcher.
+
+## How it is made
+
+| | |
+| --- | --- |
+| `decomp/` | the game. Changes for PC are behind `PLATFORM_PC`, or in macros that give the original text on the PS1 |
+| `port/src/game/` | what joins the two: entry point, overlays, model file loading |
+| `port/src/psx/` | `psx.dll`: the PlayStation libraries and the platform (window, renderers, audio, input) |
+| `port/include/` | the libraries' headers |
+| `port/tools/` | `gen_overlays.py` runs in the build; `check_layouts.py` checks that MSVC lays the game's structs out as the PS1's compiler did |
+
+- **Overlays.** The PS1 loaded each level's code to one address. Here all 13 are
+  linked in, with names of their own, and "loading" one puts its variables back
+  to their first values and points the shared entry points at it.
+- **Models.** The `.DMD` files contain pointers for the PS1 address they were
+  loaded to. `model_file.cpp` walks the tree and relocates them.
+- **Null pointers.** The PS1 had readable memory at address 0, and the game
+  reads through null pointers in places. Those found are guarded in the code;
+  `nullread.c` lets any others through and logs each place once.
+
+### What is still emulated
+
+Two parts, each behind a small interface so that a native version can replace it
+without touching the rest:
+
+- **Sound chip**: `spu.h` is the interface, `spu.c` the emulation (sound RAM,
+  ADPCM voices, envelopes, reverb). `libsnd.c`, the movies and the CD music only
+  call `spu.h`. A native mixer implements the same functions.
+- **Memory card**: `libmcrd.c` gives the game its files;
+  only `card.c` knows that they live in a 128 KB card image
+  (`memcards/card1.mcd`, the format emulators use). A native version replaces
+  `card.c` with plain save files.
+
+### Not there
+
+The link cable (`libcomb`): the menu entry is there, but no other console is ever
+found.
+
+## Settings and debugging
+
+`roguetrip.ini` is next to the program; the launcher writes it. Not in the launcher:
+
+- `level=0` to `11`: start that level, whatever is chosen
+- `dump=N`: save every Nth frame as a `.bmp`
+- `trace=1`: log where each second's time went
+
+`roguetrip.log` has what happened, with a stack trace after a crash. For tests,
+the environment variable `ROGUETRIP_INPUT="600+10=START,900+10=2CROSS"` presses
+buttons at given vertical blanks (`2` for the second player), and
+`ROGUETRIP_WAV=file` records the sound.
+
+`cmake -S . -B build/asan -A Win32 -DGAME_ASAN=ON` builds the game with
+AddressSanitizer, which finds the places that relied on what the PS1's linker put
+after an array.

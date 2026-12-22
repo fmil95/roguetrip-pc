@@ -1,0 +1,5 @@
+build/
+*.bin
+*.cue
+*.mcd
+__pycache__/

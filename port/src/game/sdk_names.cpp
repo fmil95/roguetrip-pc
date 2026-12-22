@@ -1,0 +1,63 @@
+/*
+ * sdk_names.cpp: functions the game's sources call by address. The overlays
+ * were decompiled apart from the main executable, so they still use
+ * func_<address> for library functions and for the main executable's named
+ * ones; each is given to the linker as another name of the real one.
+ */
+#define ALIAS(name, real) __pragma(comment(linker, "/ALTERNATENAME:_" #name "=_" #real))
+
+ALIAS(func_80138370, screenDisplayImage)
+ALIAS(func_80154A7C, psx_strcmp)
+ALIAS(func_80154A8C, psx_strcpy)
+ALIAS(func_80154A9C, psx_strstr)
+ALIAS(func_8015828C, CdRead)
+ALIAS(func_801593DC, GsGetTimInfo)
+ALIAS(func_801594CC, rsin)
+ALIAS(func_80159C1C, LoadAverageCol)
+ALIAS(func_80159C9C, psx_apply_rot_matrix)
+ALIAS(func_80159CCC, MulMatrix)
+ALIAS(func_8015A05C, RotMatrixYXZ)
+ALIAS(func_8015A62C, ratan2)
+ALIAS(func_8015A9D8, LoadClut2)
+ALIAS(func_8015B5AC, GetTPage)
+ALIAS(func_8015B5E8, GetClut)
+ALIAS(func_8015B7B4, SetShadeTex)
+ALIAS(func_8015BF70, SetDispMask)
+ALIAS(func_8015C008, DrawSync)
+ALIAS(func_8015C2B4, LoadImage)
+ALIAS(func_8015C5A0, DrawPrim)
+ALIAS(func_8015C66C, PutDrawEnv)
+ALIAS(func_8015C838, PutDispEnv)
+ALIAS(func_8015EBDC, VSync)
+ALIAS(func_8015F9BC, psx_free)
+ALIAS(func_8015FB80, SsSetSerialVol)
+ALIAS(func_80162000, PadStartCom)
+ALIAS(func_80166E90, CdInit)
+ALIAS(func_80167020, fontPrintCenteredXY)
+ALIAS(func_80167088, fontSetColor)
+ALIAS(func_80167228, fontPrintXY)
+ALIAS(func_8016C150, PadInitDirect)
+ALIAS(func_8016F740, mathMulTransVec)
+ALIAS(func_801723EC, SsUtReverbOff)
+ALIAS(func_8017240C, SsUtReverbOn)
+ALIAS(func_80178A1C, timerGetFrameTicks)
+ALIAS(func_8017DF34, MemCardInit)
+ALIAS(func_8017DF60, MemCardEnd)
+ALIAS(func_8017DF80, MemCardStart)
+ALIAS(func_8017DFD0, MemCardStop)
+ALIAS(func_8017E018, MemCardExist)
+ALIAS(func_8017E234, MemCardAccept)
+ALIAS(func_8017E5EC, MemCardClose)
+ALIAS(func_8017EA0C, MemCardReadFile)
+ALIAS(func_8017EC34, MemCardWriteFile)
+ALIAS(func_8017EE5C, MemCardGetDirentry)
+ALIAS(func_8017F07C, MemCardSync)
+ALIAS(func_8017F18C, MemCardCreateFile)
+ALIAS(func_8017F2F8, MemCardDeleteFile)
+ALIAS(func_8017F414, MemCardFormat)
+
+/* a function's address taken as data, for the movie player's callback */
+ALIAS(D_8013B1FC, func_8013B1FC)
+
+/* the main executable reads the airport's variable directly */
+ALIAS(D_801F901C, airport_D_801F901C)

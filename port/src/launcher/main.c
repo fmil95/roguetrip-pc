@@ -1,0 +1,671 @@
+/*
+ * launcher.exe: picks the video settings, writes them to roguetrip.ini and starts
+ * roguetrip.exe.
+ *
+ * roguetrip.ini keys written here (the game reads them in platform.c):
+ *   disc=PATH of the Rogue Trip (USA) .bin or .cue, asked for when it is not found
+ *   display=windowed | fullscreen | borderless
+ *   resolution=WIDTHxHEIGHT@HZ
+ *   renderer=software | hardware
+ *   scaling=nearest | bilinear: how the picture is scaled to the window
+ *   filter=off | bilinear: texture filtering (hardware renderer)
+ *   stable_geometry=0 | 1: exact vertices and perspective textures (hardware renderer)
+ *   antialias=0 | 2 | 4 | 8: samples a pixel (hardware renderer)
+ *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
+ *   keyboard=1 | 2: the player the keyboard belongs to
+ * Every other line of the file is kept as it is.
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' "  \
+                        "version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' " \
+                        "language='*'\"")
+#pragma comment(lib, "comdlg32.lib")
+
+enum
+{
+    ID_DISPLAY = 100,
+    ID_RESOLUTION,
+    ID_SCALING,
+    ID_RENDERER,
+    ID_SCALE,
+    ID_PILLARBOX,
+    ID_DITHER,
+    ID_VSYNC,
+    ID_FILTER,
+    ID_ANTIALIAS,
+    ID_STABLE,
+    ID_KEYBOARD,
+    ID_PLAY,
+    ID_QUIT
+};
+
+static const char *const display_keys[] = {"fullscreen", "windowed", "borderless"};
+static const char *const display_names[] = {"Fullscreen", "Windowed", "Borderless"};
+static const char *const renderer_keys[] = {"software", "hardware"};
+static const char *const renderer_names[] = {"Software", "Hardware (Direct3D 11)"};
+static const char *const scaling_keys[] = {"nearest", "bilinear"};
+static const char *const scaling_names[] = {"Nearest", "Bilinear"};
+static const char *const filter_keys[] = {"off", "bilinear"};
+static const char *const filter_names[] = {"Off", "Bilinear"};
+static const char *const antialias_keys[] = {"0", "2", "4", "8"};
+static const char *const antialias_names[] = {"Off", "x2", "x4", "x8"};
+static const char *const keyboard_keys[] = {"1", "2"};
+static const char *const keyboard_names[] = {"Player 1", "Player 2"};
+static const char *const scale_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
+static const char *const scale_names[] = {"Auto (from the resolution)", "Native (1x)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+
+typedef struct Mode
+{
+    int w, h, hz;
+} Mode;
+
+static Mode modes[512];
+static int mode_count;
+
+static char ini_path[MAX_PATH];
+static char exe_dir[MAX_PATH];
+static HWND display_box, resolution_box, renderer_box, scale_box;
+static HWND pillarbox_check, dither_check, vsync_check, stable_check;
+static HWND scaling_box, filter_box, antialias_box;
+static HWND keyboard_box;
+static HFONT ui_font;
+static int dpi = 96;
+
+static int scale(int v)
+{
+    return MulDiv(v, dpi, 96);
+}
+
+/* ---- display modes ------------------------------------------------------- */
+
+static int mode_cmp(const void *a, const void *b)
+{
+    const Mode *x = a, *y = b;
+
+    if (x->w != y->w)
+        return y->w - x->w;
+    if (x->h != y->h)
+        return y->h - x->h;
+    return y->hz - x->hz;
+}
+
+/* The modes the primary display offers in 32-bit colour, largest first. */
+static void list_modes(void)
+{
+    DEVMODEA dm;
+    DWORD i;
+    int j;
+
+    for (i = 0;; i++)
+    {
+        memset(&dm, 0, sizeof(dm));
+        dm.dmSize = sizeof(dm);
+        if (!EnumDisplaySettingsExA(NULL, i, &dm, 0))
+        {
+            break;
+        }
+        if (dm.dmBitsPerPel != 32 || dm.dmPelsWidth < 640 || dm.dmPelsHeight < 480)
+        {
+            continue;
+        }
+        for (j = 0; j < mode_count; j++)
+        {
+            if (modes[j].w == (int)dm.dmPelsWidth && modes[j].h == (int)dm.dmPelsHeight &&
+                modes[j].hz == (int)dm.dmDisplayFrequency)
+            {
+                break;
+            }
+        }
+        if (j == mode_count && mode_count < (int)(sizeof(modes) / sizeof(modes[0])))
+        {
+            modes[mode_count].w = dm.dmPelsWidth;
+            modes[mode_count].h = dm.dmPelsHeight;
+            modes[mode_count].hz = dm.dmDisplayFrequency;
+            mode_count++;
+        }
+    }
+    qsort(modes, mode_count, sizeof(Mode), mode_cmp);
+}
+
+/* ---- roguetrip.ini ------------------------------------------------------------ */
+
+static void ini_get(const char *key, char *out, int size)
+{
+    char line[1024];
+    size_t n = strlen(key);
+    FILE *f = fopen(ini_path, "r");
+
+    out[0] = 0;
+    if (f == NULL)
+    {
+        return;
+    }
+    while (fgets(line, sizeof(line), f) != NULL)
+    {
+        if (strncmp(line, key, n) == 0 && line[n] == '=')
+        {
+            char *e;
+            strncpy(out, line + n + 1, size - 1);
+            out[size - 1] = 0;
+            e = out + strlen(out);
+            while (e > out && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' '))
+            {
+                *--e = 0;
+            }
+        }
+    }
+    fclose(f);
+}
+
+/* Rewrites roguetrip.ini with the video keys set, other lines kept. */
+static int checked(HWND c)
+{
+    return SendMessageA(c, BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+/* The key of a dropdown's selection, the first when there is none. */
+static const char *picked(HWND box, const char *const *keys)
+{
+    int i = (int)SendMessageA(box, CB_GETCURSEL, 0, 0);
+
+    return keys[i < 0 ? 0 : i];
+}
+
+static int ini_save(const char *disc, const char *display, const char *resolution, const char *renderer,
+                    const char *scale_key)
+{
+    static char text[64 * 1024];
+    char line[1024];
+    size_t len = 0;
+    FILE *f = fopen(ini_path, "r");
+
+    text[0] = 0;
+    if (f != NULL)
+    {
+        while (fgets(line, sizeof(line), f) != NULL)
+        {
+            if (strncmp(line, "disc=", 5) == 0 || strncmp(line, "display=", 8) == 0 || strncmp(line, "resolution=", 11) == 0 ||
+                strncmp(line, "renderer=", 9) == 0 || strncmp(line, "scale=", 6) == 0 ||
+                strncmp(line, "pillarbox=", 10) == 0 || strncmp(line, "dither=", 7) == 0 ||
+                strncmp(line, "vsync=", 6) == 0 || strncmp(line, "keyboard=", 9) == 0 ||
+                strncmp(line, "scaling=", 8) == 0 || strncmp(line, "filter=", 7) == 0 ||
+                strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0)
+            {
+                continue;
+            }
+            if (len + strlen(line) + 2 >= sizeof(text))
+            {
+                break;
+            }
+            strcpy(text + len, line);
+            len += strlen(line);
+            if (len > 0 && text[len - 1] != '\n')
+            {
+                text[len++] = '\n';
+                text[len] = 0;
+            }
+        }
+        fclose(f);
+    }
+    f = fopen(ini_path, "w");
+    if (f == NULL)
+    {
+        return 0;
+    }
+    fputs(text, f);
+    if (disc[0] != 0)
+    {
+        fprintf(f, "disc=%s\n", disc);
+    }
+    fprintf(f, "display=%s\nresolution=%s\nrenderer=%s\nscale=%s\npillarbox=%d\ndither=%d\nvsync=%d\n", display,
+            resolution, renderer, scale_key, checked(pillarbox_check), checked(dither_check), checked(vsync_check));
+    fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
+            picked(antialias_box, antialias_keys), checked(stable_check));
+    fprintf(f, "keyboard=%s\n", picked(keyboard_box, keyboard_keys));
+    fclose(f);
+    return 1;
+}
+
+/* ---- window ------------------------------------------------------------------ */
+
+static int find_key(const char *const *keys, int n, const char *value, int fallback)
+{
+    int i;
+
+    for (i = 0; i < n; i++)
+    {
+        if (_stricmp(keys[i], value) == 0)
+        {
+            return i;
+        }
+    }
+    return fallback;
+}
+
+/* Fills a dropdown and selects the value roguetrip.ini has for `key`, else the first. */
+static void fill_box(HWND box, const char *const *names, const char *const *keys, int n, const char *key)
+{
+    char value[64];
+    int i;
+
+    for (i = 0; i < n; i++)
+    {
+        SendMessageA(box, CB_ADDSTRING, 0, (LPARAM)names[i]);
+    }
+    ini_get(key, value, sizeof(value));
+    SendMessageA(box, CB_SETCURSEL, find_key(keys, n, value, 0), 0);
+}
+
+static void update_enabled(void)
+{
+    /* the software renderer draws at the PS1's own resolution */
+    EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+    EnableWindow(filter_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+    EnableWindow(stable_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+    EnableWindow(antialias_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+    /* the software renderer paints through GDI, which cannot wait for the refresh */
+    EnableWindow(vsync_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+}
+
+static void fill_controls(void)
+{
+    char value[64];
+    DEVMODEA cur;
+    int i, sel = 0;
+    Mode want = {0, 0, 0};
+
+    for (i = 0; i < 3; i++)
+    {
+        SendMessageA(display_box, CB_ADDSTRING, 0, (LPARAM)display_names[i]);
+    }
+    ini_get("display", value, sizeof(value));
+    SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, 3, value, 1), 0);
+
+    memset(&cur, 0, sizeof(cur));
+    cur.dmSize = sizeof(cur);
+    if (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &cur))
+    {
+        want.w = cur.dmPelsWidth;
+        want.h = cur.dmPelsHeight;
+        want.hz = cur.dmDisplayFrequency;
+    }
+    ini_get("resolution", value, sizeof(value));
+    if (value[0] != 0)
+    {
+        sscanf(value, "%dx%d@%d", &want.w, &want.h, &want.hz);
+    }
+    /* the saved mode, else the same size at any rate, else the largest */
+    sel = -1;
+    for (i = 0; i < mode_count; i++)
+    {
+        char text[64];
+        snprintf(text, sizeof(text), "%d x %d @ %d Hz", modes[i].w, modes[i].h, modes[i].hz);
+        SendMessageA(resolution_box, CB_ADDSTRING, 0, (LPARAM)text);
+        if (modes[i].w == want.w && modes[i].h == want.h)
+        {
+            if (modes[i].hz == want.hz || sel < 0)
+            {
+                sel = i;
+            }
+        }
+    }
+    if (sel < 0)
+    {
+        sel = 0;
+    }
+    SendMessageA(resolution_box, CB_SETCURSEL, sel, 0);
+
+    for (i = 0; i < 2; i++)
+    {
+        SendMessageA(renderer_box, CB_ADDSTRING, 0, (LPARAM)renderer_names[i]);
+    }
+    ini_get("renderer", value, sizeof(value));
+    SendMessageA(renderer_box, CB_SETCURSEL, find_key(renderer_keys, 2, value, 1), 0); /* default: hardware */
+
+    for (i = 0; i < 9; i++)
+    {
+        SendMessageA(scale_box, CB_ADDSTRING, 0, (LPARAM)scale_names[i]);
+    }
+    ini_get("scale", value, sizeof(value));
+    SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 4), 0); /* default: 4x */
+
+    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling");
+    fill_box(filter_box, filter_names, filter_keys, 2, "filter");
+    fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias");
+
+    ini_get("stable_geometry", value, sizeof(value));
+    SendMessageA(stable_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
+
+    /* all three on unless roguetrip.ini says 0 */
+    ini_get("pillarbox", value, sizeof(value));
+    SendMessageA(pillarbox_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+    ini_get("dither", value, sizeof(value));
+    SendMessageA(dither_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+    ini_get("vsync", value, sizeof(value));
+    SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+
+    fill_box(keyboard_box, keyboard_names, keyboard_keys, 2, "keyboard");
+    update_enabled();
+}
+
+/* ---- disc image -------------------------------------------------------------- */
+
+/* Whether the disc image exists; a relative path is taken from the game's folder, as the game does. */
+static int disc_found(const char *disc)
+{
+    char path[MAX_PATH];
+    char name[MAX_PATH];
+    size_t n;
+    DWORD a;
+
+    /* quotes around the path are allowed, as in the game */
+    while (*disc == ' ' || *disc == '"')
+    {
+        disc++;
+    }
+    snprintf(name, sizeof(name), "%s", disc);
+    n = strlen(name);
+    while (n > 0 && (name[n - 1] == '"' || name[n - 1] == ' '))
+    {
+        name[--n] = 0;
+    }
+    disc = name;
+    if (disc[0] == 0)
+    {
+        return 0;
+    }
+    if (disc[0] == '\\' || disc[0] == '/' || (disc[0] != 0 && disc[1] == ':'))
+    {
+        snprintf(path, sizeof(path), "%s", disc);
+    }
+    else
+    {
+        snprintf(path, sizeof(path), "%s%s", exe_dir, disc);
+    }
+    a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* Says the disc image was not found and lets the player pick it. 0 if they gave up. */
+static int ask_for_disc(HWND hwnd, char *disc, int size)
+{
+    char msg[MAX_PATH + 512];
+    OPENFILENAMEA ofn;
+    char file[MAX_PATH];
+
+    if (disc[0] == 0)
+    {
+        snprintf(msg, sizeof(msg),
+                 "The game needs an image of your own Rogue Trip (USA) PlayStation disc, as a .bin or .cue file.\n\n"
+                 "Choose OK to look for it.");
+    }
+    else
+    {
+        snprintf(msg, sizeof(msg),
+                 "The disc image was not found:\n\n%s\n\n"
+                 "The game needs an image of your own Rogue Trip (USA) PlayStation disc, as a .bin or .cue file.\n\n"
+                 "Choose OK to look for it.",
+                 disc);
+    }
+    if (MessageBoxA(hwnd, msg, "Rogue Trip", MB_ICONWARNING | MB_OKCANCEL) != IDOK)
+    {
+        return 0;
+    }
+    file[0] = 0;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFilter = "PlayStation disc image (*.bin, *.cue)\0*.bin;*.cue\0All files (*.*)\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = sizeof(file);
+    ofn.lpstrTitle = "Find your Rogue Trip (USA) disc image";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameA(&ofn))
+    {
+        return 0;
+    }
+    snprintf(disc, size, "%s", file);
+    return 1;
+}
+
+static void play(HWND hwnd)
+{
+    char disc[MAX_PATH];
+    char resolution[64];
+    char exe[MAX_PATH];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    int d = (int)SendMessageA(display_box, CB_GETCURSEL, 0, 0);
+    int m = (int)SendMessageA(resolution_box, CB_GETCURSEL, 0, 0);
+    int r = (int)SendMessageA(renderer_box, CB_GETCURSEL, 0, 0);
+    int s = (int)SendMessageA(scale_box, CB_GETCURSEL, 0, 0);
+
+    if (r < 0)
+    {
+        r = 1;
+    }
+    if (s < 0)
+    {
+        s = 4;
+    }
+
+    if (m < 0 || m >= mode_count)
+    {
+        m = 0;
+    }
+    if (mode_count > 0)
+    {
+        snprintf(resolution, sizeof(resolution), "%dx%d@%d", modes[m].w, modes[m].h, modes[m].hz);
+    }
+    else
+    {
+        strcpy(resolution, "960x720@60");
+    }
+    ini_get("disc", disc, sizeof(disc));
+    if (!disc_found(disc) && !ask_for_disc(hwnd, disc, sizeof(disc)))
+    {
+        return;
+    }
+    if (!ini_save(disc, display_keys[d < 0 ? 1 : d], resolution, renderer_keys[r < 0 ? 0 : r], scale_keys[s < 0 ? 0 : s]))
+    {
+        MessageBoxA(hwnd, "Could not write roguetrip.ini.", "Rogue Trip", MB_ICONERROR | MB_OK);
+        return;
+    }
+    snprintf(exe, sizeof(exe), "%sroguetrip.exe", exe_dir);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    if (!CreateProcessA(exe, NULL, NULL, NULL, FALSE, 0, NULL, exe_dir, &si, &pi))
+    {
+        MessageBoxA(hwnd, "Could not start roguetrip.exe.", "Rogue Trip", MB_ICONERROR | MB_OK);
+        return;
+    }
+    /* Stay up, and so in the foreground, until the game's window exists:
+     * the game takes the foreground then, which Windows allows only while
+     * the process that started it has it. Closing at once handed the
+     * foreground back to the window behind (in fullscreen, where switching
+     * the display mode takes a while), so keys went there: Enter in the
+     * Explorer window the launcher was started from ran it again. */
+    AllowSetForegroundWindow(pi.dwProcessId);
+    {
+        /* messages keep flowing meanwhile: the game's display mode change
+         * waits for every window to take its WM_DISPLAYCHANGE */
+        DWORD until = GetTickCount() + 10000;
+        while ((LONG)(until - GetTickCount()) > 0)
+        {
+            MSG msg;
+            HWND game;
+
+            if (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0)
+            {
+                break; /* the game quit */
+            }
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+            game = FindWindowA("RogueTripPC", NULL);
+            if (game != NULL && IsWindowVisible(game))
+            {
+                break;
+            }
+        }
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    DestroyWindow(hwnd);
+}
+
+static HWND add(HWND parent, const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
+{
+    HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, scale(x), scale(y), scale(w), scale(h),
+                             parent, (HMENU)(INT_PTR)id, GetModuleHandleA(NULL), NULL);
+    SendMessageA(c, WM_SETFONT, (WPARAM)ui_font, TRUE);
+    return c;
+}
+
+static void create_controls(HWND hwnd)
+{
+    const DWORD combo = CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
+    const int lx = 24, cx = 120, cw = 220, row = 34;
+    int y = 40;
+
+    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 332, 0);
+    add(hwnd, "STATIC", "Display", SS_LEFT, lx, y + 4, 90, 20, 0);
+    display_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_DISPLAY);
+    y += row;
+    add(hwnd, "STATIC", "Resolution", SS_LEFT, lx, y + 4, 90, 20, 0);
+    resolution_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 400, ID_RESOLUTION);
+    y += row;
+    add(hwnd, "STATIC", "Scaling", SS_LEFT, lx, y + 4, 90, 20, 0);
+    scaling_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_SCALING);
+    y += row;
+    add(hwnd, "STATIC", "Renderer", SS_LEFT, lx, y + 4, 90, 20, 0);
+    renderer_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_RENDERER);
+    y += row;
+    add(hwnd, "STATIC", "Internal res.", SS_LEFT, lx, y + 4, 90, 20, 0);
+    scale_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 300, ID_SCALE);
+    y += row;
+    pillarbox_check = add(hwnd, "BUTTON", "Pillarboxing", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_PILLARBOX);
+    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_DITHER);
+    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_VSYNC);
+    y += 26;
+    stable_check = add(hwnd, "BUTTON", "Stable Geometry", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 200, 20, ID_STABLE);
+    y += row;
+    add(hwnd, "STATIC", "Filtering", SS_LEFT, lx, y + 4, 90, 20, 0);
+    filter_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_FILTER);
+    y += row;
+    add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
+    antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
+
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 352, 352, 64, 0);
+    add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 382, 90, 20, 0);
+    keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 378, cw, 200, ID_KEYBOARD);
+
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 430, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 430, 90, 28, ID_QUIT);
+    fill_controls();
+}
+
+static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg)
+    {
+        case WM_CREATE:
+            create_controls(hwnd);
+            return 0;
+        case WM_COMMAND:
+            switch (LOWORD(wp))
+            {
+                case ID_DISPLAY:
+                case ID_RENDERER:
+                    if (HIWORD(wp) == CBN_SELCHANGE)
+                    {
+                        update_enabled();
+                    }
+                    break;
+                case ID_PLAY:
+                case IDOK:
+                    play(hwnd);
+                    break;
+                case ID_QUIT:
+                case IDCANCEL:
+                    DestroyWindow(hwnd);
+                    break;
+            }
+            return 0;
+        case WM_CTLCOLORSTATIC:
+            SetBkMode((HDC)wp, TRANSPARENT);
+            return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
+{
+    WNDCLASSA wc;
+    NONCLIENTMETRICSA ncm;
+    RECT rc;
+    HWND hwnd;
+    HDC dc;
+    MSG msg;
+    char *p;
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+
+    (void)prev;
+    (void)cmd;
+    SetProcessDPIAware();
+    dc = GetDC(NULL);
+    dpi = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(NULL, dc);
+
+    GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+    p = strrchr(exe_dir, '\\');
+    if (p != NULL)
+    {
+        p[1] = 0;
+    }
+    snprintf(ini_path, sizeof(ini_path), "%sroguetrip.ini", exe_dir);
+
+    InitCommonControls();
+    memset(&ncm, 0, sizeof(ncm));
+    ncm.cbSize = sizeof(ncm);
+    SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0);
+    ui_font = CreateFontIndirectA(&ncm.lfMessageFont);
+    list_modes();
+
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc = wndproc;
+    wc.hInstance = inst;
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    wc.hIcon = LoadIcon(NULL, IDI_APPLICATION);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    wc.lpszClassName = "RogueTripLauncher";
+    RegisterClassA(&wc);
+
+    SetRect(&rc, 0, 0, scale(376), scale(472));
+    AdjustWindowRect(&rc, style, FALSE);
+    hwnd = CreateWindowA("RogueTripLauncher", "Rogue Trip", style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
+                         rc.bottom - rc.top, NULL, NULL, inst, NULL);
+    ShowWindow(hwnd, show);
+
+    while (GetMessageA(&msg, NULL, 0, 0) > 0)
+    {
+        if (!IsDialogMessageA(hwnd, &msg))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+    }
+    return 0;
+}

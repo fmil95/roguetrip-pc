@@ -1,0 +1,53 @@
+/*
+ * psxpc.h: services of the PC platform layer that have no PsyQ
+ * equivalent. Only PLATFORM_PC code in the decomp includes it.
+ */
+#ifndef PSXPC_H
+#define PSXPC_H
+
+#include "psxapi.h"
+
+PSX_DECLS_BEGIN
+
+/* The host: runs `game` with interrupts, input, sound and the window. */
+PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image);
+
+/* Writes to roguetrip.log (and the debugger). */
+PSXAPI void psx_log(const char *fmt, ...);
+/* An error there is no going on from: shows it and quits. */
+PSXAPI void psx_fatal(const char *fmt, ...);
+
+/* The PS1 system clock divided by 8 (4.2336 MHz) since start: what root
+ * counter 2 counts, without its 16-bit limit. */
+PSXAPI unsigned int psx_clock8(void);
+
+/* Copies `size` bytes at `offset` of the disc file `name` (e.g.
+ * "SLUS_006.43;1") into `dst`. Returns 0 if it cannot. */
+PSXAPI int psx_read_disc_file(const char *name, unsigned int offset, void *dst, unsigned int size);
+
+/* The number after `key=` in roguetrip.ini, or `fallback`. */
+PSXAPI int psx_setting(const char *key, int fallback);
+
+/* Stable geometry (exact.c): the exact position and depth of a projected
+ * vertex, kept beside its packed 16-bit x, y (`word`). */
+typedef struct PsxExact
+{
+    float x, y, z; /* screen position as the GTE has it, and depth */
+    unsigned int word;
+    int ok;
+} PsxExact;
+/* A projected word was stored at p, or read from it. */
+PSXAPI void psx_exact_store(const void *p, unsigned int word, const PsxExact *e);
+PSXAPI int psx_exact_load(const void *p, unsigned int word, PsxExact *e);
+/* *dst was copied from *src. */
+PSXAPI void psx_exact_copy(const void *dst, const void *src);
+PSXAPI void psx_exact_move(PsxExact *e, unsigned int was, unsigned int now);
+/* The GTE's SXY register r (12 to 14) was read, or written. */
+PSXAPI void psx_exact_mfc2(int r, PsxExact *e);
+PSXAPI void psx_exact_mtc2(int r, const PsxExact *e);
+/* SXY2 is the middle of the edge between the vertices stored at a and b. */
+PSXAPI void psx_exact_middle(const void *a, const void *b);
+
+PSX_DECLS_END
+
+#endif /* PSXPC_H */

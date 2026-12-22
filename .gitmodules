@@ -1,0 +1,4 @@
+[submodule "decomp"]
+	path = decomp
+	url = https://github.com/fmil95/roguetrip-decomp.git
+	branch = pc-port
