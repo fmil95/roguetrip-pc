@@ -1,7 +1,7 @@
 /*
  * render_d3d11.c: the hardware renderer, Direct3D 11.
  *
- * VRAM lives on the GPU as a 1024x512 render target drawn at `scale` times
+ * VRAM lives on the GPU as a 1024x512 render target (taller for Hor+) drawn at `scale` times
  * its size, in RGBA8: 5-bit colours stored as n/31, the mask bit in alpha.
  * The 16-bit value of a native VRAM pixel is the top-left sample of its
  * scale x scale block, so CLUTs and 4/8-bit texture pages read back exactly.
@@ -73,7 +73,7 @@ static const char shader_src[] =
     "}\n"
     "uint load16(int2 p)\n"
     "{\n"
-    "    p &= int2(1023, 511);\n"
+    "    p &= int2(1023, VRAM_YMASK);\n"
     "    return enc(g_vram.Load(int3(p * g_misc.x, 0)));\n"
     "}\n"
     "\n"
@@ -105,7 +105,7 @@ static const char shader_src[] =
     "     * pixel corners (not with filtering or antialiasing) */\n"
     "    float2 p = i.pos.xy + ((g_misc.w & 3) != 0 ? 0.0 : 0.5 / float(g_misc.x));\n"
     "    /* with a depth, colours and texture coordinates follow the perspective */\n"
-    "    o.pos = float4((p.x / 512.0 - 1.0) * i.pos.z, (1.0 - p.y / 256.0) * i.pos.z, 0.0, i.pos.z);\n"
+    "    o.pos = float4((p.x / 512.0 - 1.0) * i.pos.z, (1.0 - p.y / (VRAM_H / 2.0)) * i.pos.z, 0.0, i.pos.z);\n"
     "    o.col = i.col;\n"
     "    o.uv = i.uv;\n"
     "    o.tex = i.tex;\n"
@@ -134,9 +134,9 @@ static const char shader_src[] =
     "{\n"
     "    int mx = int(i.twin & 255u), my = int((i.twin >> 8) & 255u);\n"
     "    int ox = int((i.twin >> 16) & 255u), oy = int(i.twin >> 24);\n"
-    "    int2 tp = int2(i.tex & 1023u, (i.tex >> 10) & 511u);\n"
-    "    int2 cl = int2(i.clut & 1023u, (i.clut >> 10) & 511u);\n"
-    "    uint mode = (i.tex >> 19) & 3u;\n"
+    "    int2 tp = int2(i.tex & 1023u, (i.tex >> 10) & 1023u);\n"
+    "    int2 cl = int2(i.clut & 1023u, (i.clut >> 10) & 1023u);\n"
+    "    uint mode = (i.tex >> 20) & 3u;\n"
     "    u = ((u & 255) & ~mx) | (ox & mx);\n"
     "    v = ((v & 255) & ~my) | (oy & my);\n"
     "    if (mode == 0u)\n"
@@ -158,7 +158,7 @@ static const char shader_src[] =
     "\n"
     "PO ps_prim(VO i)\n"
     "{\n"
-    "    uint fl = i.tex >> 21;\n"
+    "    uint fl = i.tex >> 22;\n"
     "    int2 np = int2(i.pos.xy) / g_misc.x;\n"
     "    bool full = g_misc.z != 0;\n"
     "    float3 col = full ? i.col : floor(i.col + 0.001);\n"
@@ -275,7 +275,7 @@ static const char shader_src[] =
     "\n"
     "float4 ps_move(float4 p : SV_Position) : SV_Target\n"
     "{\n"
-    "    int2 size = int2(1024, 512) * g_misc.x;\n"
+    "    int2 size = int2(1024, VRAM_H) * g_misc.x;\n"
     "    int2 s = int2(p.xy) - g_rect.xy * g_misc.x;\n"
     "    s = (s % size + size) % size;\n"
     "    return g_vram.Load(int3(s, 0));\n"
@@ -309,7 +309,7 @@ static const char shader_src[] =
     "        return r;\n"
     "    }\n"
     "    s = clamp(s, int2(0, 0), g_rect.zw * g_misc.x - 1) + g_rect.xy * g_misc.x;\n"
-    "    float3 c = g_vram.Load(int3(s % (int2(1024, 512) * g_misc.x), 0)).rgb;\n"
+    "    float3 c = g_vram.Load(int3(s % (int2(1024, VRAM_H) * g_misc.x), 0)).rgb;\n"
     "    /* antialiased edges keep their in-between colours */\n"
     "    return g_misc.z != 0 || (g_misc.w & 2) != 0 ? saturate(c) : steps(c) / 31.0;\n"
     "}\n"
@@ -336,7 +336,7 @@ typedef struct
     float x, y, z;
     float r, g, b;
     float u, v;
-    uint32_t tex;  /* tpage x | tpage y << 10 | mode << 19 | flags << 21 */
+    uint32_t tex;  /* tpage x | tpage y << 10 | mode << 20 | flags << 22 */
     uint32_t clut; /* x | y << 10 */
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
     uint16_t lim[4]; /* first and last texel used: u, v, u, v */
@@ -401,17 +401,22 @@ static Vtx verts[MAX_VERTS];
 static int nverts;
 static Range ranges[MAX_RANGES];
 static int nranges;
-static uint32_t dirty[16]; /* 32x32 blocks drawn since the copy: bit x/32 of row y/32 */
-static uint16_t readback_buf[1024 * 512];
+static uint32_t dirty[VRAM_MAX_H / 32]; /* 32x32 blocks drawn since the copy: bit x/32 of row y/32 */
+static uint16_t readback_buf[1024 * VRAM_MAX_H];
 
 /* ---- setup ------------------------------------------------------------------------- */
 
 static ID3DBlob *compile(const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *err = NULL;
-    HRESULT hr = D3DCompile(shader_src, sizeof(shader_src) - 1, "render_d3d11", NULL, NULL, entry, target,
-                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
+    char lines[16], mask[16];
+    const D3D_SHADER_MACRO defs[] = {{"VRAM_H", lines}, {"VRAM_YMASK", mask}, {NULL, NULL}};
+    HRESULT hr;
 
+    snprintf(lines, sizeof(lines), "%d", psx_vram_h);
+    snprintf(mask, sizeof(mask), "%d", psx_vram_ymask);
+    hr = D3DCompile(shader_src, sizeof(shader_src) - 1, "render_d3d11", defs, NULL, entry, target,
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
     if (FAILED(hr))
     {
         psx_log("d3d11: %s: %s\n", entry, err != NULL ? (const char *)ID3D10Blob_GetBufferPointer(err) : "does not compile");
@@ -522,9 +527,9 @@ static int create_objects(void)
                        D3D11_USAGE_DEFAULT, 0, &vram_tex)) ||
         !make_texture(vram_w, vram_h, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0,
                       &read_tex) ||
-        !make_texture(1024, 512, 1, DXGI_FORMAT_R16_UINT, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, &upload_tex) ||
-        !make_texture(1024, 512, 1, DXGI_FORMAT_R16_UINT, D3D11_BIND_RENDER_TARGET, D3D11_USAGE_DEFAULT, 0, &enc_tex) ||
-        !make_texture(1024, 512, 1, DXGI_FORMAT_R16_UINT, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &staging_tex))
+        !make_texture(1024, psx_vram_h, 1, DXGI_FORMAT_R16_UINT, D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, &upload_tex) ||
+        !make_texture(1024, psx_vram_h, 1, DXGI_FORMAT_R16_UINT, D3D11_BIND_RENDER_TARGET, D3D11_USAGE_DEFAULT, 0, &enc_tex) ||
+        !make_texture(1024, psx_vram_h, 1, DXGI_FORMAT_R16_UINT, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ, &staging_tex))
     {
         psx_log("d3d11: cannot create the VRAM textures (%dx%d)\n", vram_w, vram_h);
         return 0;
@@ -616,7 +621,7 @@ int d3d_init(int s)
     InitializeCriticalSection(&lock);
     scale = s < 1 ? 1 : s > 8 ? 8 : s;
     vram_w = 1024 * scale;
-    vram_h = 512 * scale;
+    vram_h = psx_vram_h * scale;
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags, levels, 3, D3D11_SDK_VERSION, &dev, &level, &ctx);
     if (FAILED(hr) && flags != 0)
     {
@@ -750,12 +755,12 @@ static void mark_dirty(int x, int y, int w, int h)
     int bx, by;
 
     x &= 1023;
-    y &= 511;
+    y &= psx_vram_ymask;
     for (by = y >> 5; by <= (y + h - 1) >> 5; by++)
     {
         for (bx = x >> 5; bx <= (x + w - 1) >> 5; bx++)
         {
-            dirty[by & 15] |= 1u << (bx & 31);
+            dirty[by & (psx_vram_ymask >> 5)] |= 1u << (bx & 31);
         }
     }
 }
@@ -765,12 +770,12 @@ static int is_dirty(int x, int y, int w, int h)
     int bx, by;
 
     x &= 1023;
-    y &= 511;
+    y &= psx_vram_ymask;
     for (by = y >> 5; by <= (y + h - 1) >> 5; by++)
     {
         for (bx = x >> 5; bx <= (x + w - 1) >> 5; bx++)
         {
-            if (dirty[by & 15] & (1u << (bx & 31)))
+            if (dirty[by & (psx_vram_ymask >> 5)] & (1u << (bx & 31)))
             {
                 return 1;
             }
@@ -795,7 +800,7 @@ static ID3D11ShaderResourceView *whole_vram(void)
         flush();
         return vram_srv;
     }
-    if (is_dirty(0, 0, 1024, 512))
+    if (is_dirty(0, 0, 1024, psx_vram_h))
     {
         sync_read();
     }
@@ -883,9 +888,9 @@ static void words(const GpuState *st, int pass, uint32_t w[3])
                   ((uint32_t)(st->abr & 3) << 3) | (st->dither ? FL_DITHER : 0) | (st->set_mask ? FL_SET_MASK : 0) |
                   ((uint32_t)pass << 7);
 
-    w[0] = (uint32_t)(st->tpage_x & 1023) | ((uint32_t)(st->tpage_y & 511) << 10) | ((uint32_t)(st->tex_mode & 3) << 19) |
-           (fl << 21);
-    w[1] = (uint32_t)(st->clut_x & 1023) | ((uint32_t)(st->clut_y & 511) << 10);
+    w[0] = (uint32_t)(st->tpage_x & 1023) | ((uint32_t)(st->tpage_y & 1023) << 10) | ((uint32_t)(st->tex_mode & 3) << 20) |
+           (fl << 22);
+    w[1] = (uint32_t)(st->clut_x & 1023) | ((uint32_t)(st->clut_y & 1023) << 10);
     w[2] = (uint32_t)(st->tw_mask_x & 255) | ((uint32_t)(st->tw_mask_y & 255) << 8) | ((uint32_t)(st->tw_off_x & 255) << 16) |
            ((uint32_t)(st->tw_off_y & 255) << 24);
 }
@@ -948,9 +953,9 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
 
         /* the pixels it may touch, cut to VRAM */
         x0 = fx0 < 0 ? 0 : fx0 > 1024 ? 1024 : (int)fx0;
-        y0 = fy0 < 0 ? 0 : fy0 > 512 ? 512 : (int)fy0;
+        y0 = fy0 < 0 ? 0 : fy0 > psx_vram_h ? psx_vram_h : (int)fy0;
         x1 = fx1 < 0 ? -1 : fx1 > 1023 ? 1023 : (int)fx1;
-        y1 = fy1 < 0 ? -1 : fy1 > 511 ? 511 : (int)fy1;
+        y1 = fy1 < 0 ? -1 : fy1 > psx_vram_h - 1 ? psx_vram_h - 1 : (int)fy1;
         area = 1;
     }
     if (area == 0 || !clip_box(st, &x0, &y0, &x1, &y1))
@@ -1083,15 +1088,15 @@ static void pieces(int x, int y, int w, int h, PieceFn fn, void *arg)
     int w0, h0;
 
     x &= 1023;
-    y &= 511;
+    y &= psx_vram_ymask;
     if (w > 1024) w = 1024;
-    if (h > 512) h = 512;
+    if (h > psx_vram_h) h = psx_vram_h;
     if (w <= 0 || h <= 0)
     {
         return;
     }
     w0 = w < 1024 - x ? w : 1024 - x;
-    h0 = h < 512 - y ? h : 512 - y;
+    h0 = h < psx_vram_h - y ? h : psx_vram_h - y;
     fn(x, y, w0, h0, 0, 0, arg);
     if (w > w0)
     {
@@ -1192,7 +1197,7 @@ void d3d_move(int sx, int sy, int dx, int dy, int w, int h)
 
     EnterCriticalSection(&lock);
     flush();
-    if (is_dirty(sx, sy, w > 1024 ? 1024 : w, h > 512 ? 512 : h))
+    if (is_dirty(sx, sy, w > 1024 ? 1024 : w, h > psx_vram_h ? psx_vram_h : h))
     {
         sync_read();
     }
@@ -1209,7 +1214,7 @@ void d3d_move(int sx, int sy, int dx, int dy, int w, int h)
 static void readback(void)
 {
     D3D11_MAPPED_SUBRESOURCE m;
-    D3D11_RECT sc = {0, 0, 1024, 512};
+    D3D11_RECT sc = {0, 0, 1024, psx_vram_h};
     ID3D11ShaderResourceView *srv;
     Consts c;
     int y;
@@ -1217,12 +1222,12 @@ static void readback(void)
     srv = whole_vram();
     memset(&c, 0, sizeof(c));
     set_consts(&c);
-    bind_target(enc_rtv, srv, NULL, 1024, 512);
+    bind_target(enc_rtv, srv, NULL, 1024, psx_vram_h);
     run_pass(ps_encode, &sc);
     ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging_tex, (ID3D11Resource *)enc_tex);
     if (SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging_tex, 0, D3D11_MAP_READ, 0, &m)))
     {
-        for (y = 0; y < 512; y++)
+        for (y = 0; y < psx_vram_h; y++)
         {
             memcpy(&readback_buf[y * 1024], (const uint8_t *)m.pData + y * m.RowPitch, 2048);
         }
@@ -1240,7 +1245,7 @@ void d3d_store(int x, int y, int w, int h, uint16_t *dst)
     {
         for (i = 0; i < w; i++)
         {
-            *dst++ = readback_buf[((y + j) & 511) * 1024 + ((x + i) & 1023)];
+            *dst++ = readback_buf[((y + j) & psx_vram_ymask) * 1024 + ((x + i) & 1023)];
         }
     }
     LeaveCriticalSection(&lock);
@@ -1455,19 +1460,12 @@ void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
     ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     if (on && w > 0 && h > 0)
     {
-        /* 4:3, centred */
-        int vw = cw, vh = psx_opt_pillarbox ? cw * 3 / 4 : ch, vx, vy;
+        int vx, vy, vw, vh;
         ID3D11ShaderResourceView *srv = whole_vram();
         D3D11_RECT sc;
         Consts c;
 
-        if (vh > ch)
-        {
-            vh = ch;
-            vw = ch * 4 / 3;
-        }
-        vx = (cw - vw) / 2;
-        vy = (ch - vh) / 2;
+        psx_fit(cw, ch, w, h, &vx, &vy, &vw, &vh);
         memset(&c, 0, sizeof(c));
         c.misc[1] = rgb24;
         c.rect[0] = x;

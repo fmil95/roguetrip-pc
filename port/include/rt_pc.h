@@ -45,6 +45,10 @@ void rt_overlay_load(const char *name);
 void rt_model_relocate(void *file);
 /* The level chosen, or the one that level=N in roguetrip.ini asks for. */
 int rt_test_level(int level);
+/* Hor+ (platform.c): the width of a level's 3D view, 320 without it, and
+ * where in VRAM its two buffers are. */
+__declspec(dllimport) int psx_wide_width(void);
+__declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

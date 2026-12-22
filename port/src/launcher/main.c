@@ -4,7 +4,8 @@
  *
  * roguetrip.ini keys written here (the game reads them in platform.c):
  *   disc=PATH of the Rogue Trip (USA) .bin or .cue, asked for when it is not found
- *   display=windowed | fullscreen | borderless
+ *   display=windowed | fullscreen | borderless | horplus: borderless, and the levels show
+ *           more at the sides to fill a screen wider than 4:3
  *   resolution=WIDTHxHEIGHT@HZ
  *   renderer=software | hardware
  *   scaling=nearest | bilinear: how the picture is scaled to the window
@@ -46,8 +47,9 @@ enum
     ID_QUIT
 };
 
-static const char *const display_keys[] = {"fullscreen", "windowed", "borderless"};
-static const char *const display_names[] = {"Fullscreen", "Windowed", "Borderless"};
+static const char *const display_keys[] = {"fullscreen", "windowed", "borderless", "horplus"};
+static const char *const display_names[] = {"Fullscreen", "Windowed", "Borderless", "Hor+ (widescreen)"};
+#define DISPLAYS 4
 static const char *const renderer_keys[] = {"software", "hardware"};
 static const char *const renderer_names[] = {"Software", "Hardware (Direct3D 11)"};
 static const char *const scaling_keys[] = {"nearest", "bilinear"};
@@ -281,12 +283,12 @@ static void fill_controls(void)
     int i, sel = 0;
     Mode want = {0, 0, 0};
 
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < DISPLAYS; i++)
     {
         SendMessageA(display_box, CB_ADDSTRING, 0, (LPARAM)display_names[i]);
     }
     ini_get("display", value, sizeof(value));
-    SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, 3, value, 1), 0);
+    SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, DISPLAYS, value, 1), 0);
 
     memset(&cur, 0, sizeof(cur));
     cur.dmSize = sizeof(cur);

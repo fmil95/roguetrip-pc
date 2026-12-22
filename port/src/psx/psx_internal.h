@@ -115,6 +115,14 @@ typedef struct
  * size; falls back to software. Returns 1 when the hardware backend runs. */
 int render_init(int hardware, int scale);
 
+/* Hor+ (display=horplus): the 3D view is psx_wide_w pixels wide instead of
+ * 320, and its two buffers are in lines added below the PS1's 512 of VRAM
+ * (platform.c). 0: off, and VRAM is the PS1's. */
+extern int psx_wide_w;
+extern int psx_vram_h;     /* lines of VRAM: 512, or more for the wide buffers */
+extern int psx_vram_ymask; /* what a line number wraps at: 511 or 1023 */
+#define VRAM_MAX_H 1024
+
 /* roguetrip.ini video options (platform.c) */
 extern int psx_opt_pillarbox; /* pillarbox=: 1 keeps 4:3 with bars, 0 stretches to the window */
 extern int psx_opt_dither;    /* dither=: 0 turns off the PS1's dithering of shaded polygons */
@@ -124,6 +132,8 @@ extern int psx_exact_on;      /* stable_geometry=: 1 draws polygons from exact p
 void psx_exact_frame(void);
 extern int psx_opt_antialias; /* antialias=: 0, 2, 4 or 8 samples a pixel (hardware renderer) */
 extern int psx_opt_vsync;     /* vsync=: 1 waits for the monitor's refresh (hardware renderer) */
+/* Where in a window of cw x ch a frame of w x h goes (platform.c). */
+void psx_fit(int cw, int ch, int w, int h, int *vx, int *vy, int *vw, int *vh);
 int render_is_hardware(void);
 void render_fill(int x, int y, int w, int h, uint16_t color);
 void render_triangle(const GpuState *st, const GpuVertex *v0, const GpuVertex *v1, const GpuVertex *v2);
@@ -148,7 +158,7 @@ void soft_load(int x, int y, int w, int h, const uint16_t *src);
 void soft_store(int x, int y, int w, int h, uint16_t *dst);
 void soft_move(int sx, int sy, int dx, int dy, int w, int h);
 void soft_scanout(uint32_t *dst, int dst_pitch, int x, int y, int w, int h, int rgb24);
-/* converts from any 1024x512 15-bit VRAM image, as soft_scanout does */
+/* converts from any 15-bit VRAM image 1024 wide, as soft_scanout does */
 void render_convert(const uint16_t *vram, uint32_t *dst, int dst_pitch, int x, int y, int w, int h, int rgb24);
 
 int d3d_init(int scale);
@@ -163,7 +173,7 @@ void d3d_scanout(uint32_t *dst, int dst_pitch, int x, int y, int w, int h, int r
 void d3d_present(void *hwnd, int on, int x, int y, int w, int h, int rgb24);
 
 /* ---- libgpu.c: what the window shows ----------------------------------- */
-/* Fills `dst` (up to 640x512) with the displayed area; returns 0 when the
+/* Fills `dst` (up to 1024x512) with the displayed area; returns 0 when the
  * display is off. */
 int psx_gpu_scanout(uint32_t *dst, int *w, int *h);
 /* The display area in VRAM; returns 0 when the display is off. */

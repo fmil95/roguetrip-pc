@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
+# Two builds: Retail is optimized, Debug is not at all (/Od, MSVC's -O0)
+set(CMAKE_CONFIGURATION_TYPES "Retail;Debug" CACHE STRING "Builds" FORCE)
 project(roguetrip_pc C CXX ASM_MASM)
 
 # The port is 32-bit: the game code stores pointers in s32/u32 fields.
@@ -20,12 +22,22 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
-string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+foreach(lang C CXX)
+    set(CMAKE_${lang}_FLAGS_RETAIL "/O2 /Ob2 /DNDEBUG")
+    # without /RTC1, whose checks stop at things the game's code does on purpose
+    set(CMAKE_${lang}_FLAGS_DEBUG "/Od /Ob0")
+endforeach()
+set(CMAKE_ASM_MASM_FLAGS_RETAIL "")
+set(CMAKE_EXE_LINKER_FLAGS_RETAIL "")
+set(CMAKE_SHARED_LINKER_FLAGS_RETAIL "")
+set(CMAKE_EXE_LINKER_FLAGS_DEBUG "")
+set(CMAKE_SHARED_LINKER_FLAGS_DEBUG "")
+# the ordinary C runtime in both: the debugging one is only on machines with Visual Studio
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 
 add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/utf-8> $<$<COMPILE_LANGUAGE:C,CXX>:/Zi> $<$<COMPILE_LANGUAGE:C,CXX>:/Oy->)
 # pointers below 2 GB: the game compares them as signed numbers in places
-add_link_options(/DEBUG /MAP /OPT:REF /OPT:ICF /LARGEADDRESSAWARE:NO)
+add_link_options(/DEBUG /MAP /INCREMENTAL:NO /OPT:REF $<IF:$<CONFIG:Debug>,/OPT:NOICF,/OPT:ICF> /LARGEADDRESSAWARE:NO)
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE)
 
 # ---- psx.dll: the native PsyQ replacement and platform layer -------------
@@ -58,7 +70,7 @@ add_library(psx SHARED
 )
 target_compile_options(psx PRIVATE /W3)
 target_include_directories(psx PUBLIC ${PORT}/include)
-target_compile_definitions(psx PRIVATE PSX_BUILDING_DLL)
+target_compile_definitions(psx PRIVATE PSX_BUILDING_DLL PSX_BUILD="$<CONFIG>")
 target_link_libraries(psx PRIVATE user32 gdi32 winmm xinput dbghelp d3d11 dxgi d3dcompiler dxguid psapi)
 
 # ---- roguetrip.exe: the game ------------------------------------------------
@@ -126,6 +138,6 @@ set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINAR
 option(GAME_ASAN "Build the game's code with AddressSanitizer" OFF)
 if(GAME_ASAN)
     target_compile_options(game PRIVATE /fsanitize=address /fsanitize-recover=address)
-    target_link_options(roguetrip PRIVATE /INCREMENTAL:NO /WHOLEARCHIVE:clang_rt.asan_dynamic_runtime_thunk-i386.lib)
+    target_link_options(roguetrip PRIVATE /WHOLEARCHIVE:clang_rt.asan_dynamic_runtime_thunk-i386.lib)
     target_link_libraries(roguetrip PRIVATE clang_rt.asan_dynamic-i386.lib)
 endif()

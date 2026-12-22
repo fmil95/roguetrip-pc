@@ -17,12 +17,30 @@ is a submodule in `decomp/`, on its `pc-port` branch, which has the port's chang
     cd roguetrip-pc
     git submodule update --init
     cmake -S . -B build -A Win32
-    cmake --build build --config Release
+    cmake --build build --config Retail
 
-This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Release`.
+This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Retail`.
 Start the launcher: it asks for the disc image, sets the video options and
 starts the game. It is a 32-bit program because the game keeps pointers in
 32-bit fields.
+
+There are two builds:
+
+| | |
+| --- | --- |
+| `--config Retail` | optimized (`/O2`): the one to play |
+| `--config Debug` | not optimized at all (`/Od`, what `-O0` is elsewhere), in `build/bin/Debug`: for stepping through the code |
+
+Both have debugging symbols and need the same C runtime. The first line of
+`roguetrip.log` says which one ran.
+
+## Widescreen
+
+**Hor+** in the launcher's Display list is a borderless window over the whole
+screen in which the levels show more at the sides, at the same height, instead
+of being stretched or having bars. It follows the shape of the screen (16:9,
+16:10, 21:9...) and works with both renderers and with split screen. The menus
+and movies were drawn for 4:3 and stay so, with bars, unless Pillarboxing is off.
 
 ## Controls
 
@@ -84,6 +102,7 @@ found.
 `roguetrip.ini` is next to the program; the launcher writes it. Not in the launcher:
 
 - `level=0` to `11`: start that level, whatever is chosen
+- `horplus=1`: Hor+ with any `display=`, for the shape that `resolution=` has
 - `dump=N`: save every Nth frame as a `.bmp`
 - `trace=1`: log where each second's time went
 
