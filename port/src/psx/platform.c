@@ -490,25 +490,71 @@ static void raw_mouse(HRAWINPUT h)
     last_y = m->lLastY;
 }
 
+/* Fullscreen covers everything, so once another window has been switched to it
+ * must go: the desktop gets its mode back and the game is minimised. Not while
+ * the switch is going on: minimising then is undone, or picks another window.
+ * A timer waits for the end of it. */
+#define LEAVE_TIMER 1
+
+static void leave_fullscreen(HWND hwnd)
+{
+    HWND front = GetForegroundWindow();
+    char name[64] = "";
+
+    if (front == hwnd)
+    {
+        KillTimer(hwnd, LEAVE_TIMER); /* it came back */
+        return;
+    }
+    if (front != NULL)
+    {
+        GetClassNameA(front, name, sizeof(name));
+    }
+    /* Alt+Tab's list, in Windows 11 and 10, and what is in front for a moment between windows */
+    if (front == NULL || strcmp(name, "XamlExplorerHostIslandWindow") == 0 || strcmp(name, "MultitaskingViewFrame") == 0 ||
+        strcmp(name, "TaskSwitcherWnd") == 0 || strcmp(name, "ForegroundStaging") == 0)
+    {
+        return;
+    }
+    KillTimer(hwnd, LEAVE_TIMER);
+    ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+    if (display_changed)
+    {
+        ChangeDisplaySettingsExA(NULL, NULL, NULL, 0, NULL);
+        display_changed = 0;
+    }
+}
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
     {
         case WM_ACTIVATEAPP:
-            /* give the desktop its mode back while the game is in the background */
             if (display_mode == DISPLAY_FULLSCREEN)
             {
                 if (wp)
                 {
-                    set_fullscreen_mode();
-                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, res_w, res_h, SWP_SHOWWINDOW);
+                    KillTimer(hwnd, LEAVE_TIMER);
+                    if (!display_changed)
+                    {
+                        set_fullscreen_mode();
+                    }
+                    if (IsIconic(hwnd))
+                    {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    SetWindowPos(hwnd, HWND_TOP, 0, 0, res_w, res_h, SWP_SHOWWINDOW);
                 }
                 else
                 {
-                    ChangeDisplaySettingsExA(NULL, NULL, NULL, 0, NULL);
-                    display_changed = 0;
-                    ShowWindow(hwnd, SW_MINIMIZE);
+                    SetTimer(hwnd, LEAVE_TIMER, 50, NULL);
                 }
+            }
+            return 0;
+        case WM_TIMER:
+            if (wp == LEAVE_TIMER)
+            {
+                leave_fullscreen(hwnd);
             }
             return 0;
         case WM_SETCURSOR:
@@ -600,7 +646,6 @@ static void create_window(void)
     RECT rc = {0, 0, res_w, res_h};
     DWORD style = WS_OVERLAPPEDWINDOW;
     int x = CW_USEDEFAULT, y = CW_USEDEFAULT;
-    DWORD ex = 0;
 
     memset(&wc, 0, sizeof(wc));
     wc.lpfnWndProc = wndproc;
@@ -617,7 +662,7 @@ static void create_window(void)
     if (display_mode == DISPLAY_FULLSCREEN)
     {
         style = WS_POPUP;
-        ex = WS_EX_TOPMOST;
+        /* not WS_EX_TOPMOST: it would stay over the windows switched to */
         x = y = 0;
         SetRect(&rc, 0, 0, res_w, res_h);
     }
@@ -652,7 +697,7 @@ static void create_window(void)
     {
         AdjustWindowRect(&rc, style, FALSE);
     }
-    window = CreateWindowExA(ex, "RogueTripPC", GAME_TITLE, style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
+    window = CreateWindowExA(0, "RogueTripPC", GAME_TITLE, style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
                              NULL, wc.hInstance, NULL);
     {
         RAWINPUTDEVICE mouse = {1, 2, 0, NULL}; /* generic desktop, mouse; while the game has the focus */
