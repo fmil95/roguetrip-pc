@@ -23,6 +23,7 @@ extern "C" unsigned char rt_low_ram[];
 static int32_t delta;
 static uint32_t *todo[MAX_TODO];
 static int todo_count;
+static int grids;
 static unsigned char seen[RT_LOW_RAM_SIZE / 4]; /* for each word: a node that was done */
 
 /* moves the pointer at p; what it points at now, or 0 */
@@ -44,6 +45,30 @@ static void fix_nodes(uint32_t *p, unsigned n, int step)
             psx_fatal("A model file is nested too deep.");
         }
         todo[todo_count++] = fix(p);
+    }
+}
+
+/* a grid of polygons (Mesh in the decomp's src/main/main_b.h) */
+static void fix_grid(uint32_t *g)
+{
+    size_t at = (unsigned char *)g - rt_low_ram;
+    unsigned shade;
+
+    if (g == NULL || at >= RT_LOW_RAM_SIZE || seen[at / 4])
+    {
+        return;
+    }
+    seen[at / 4] = 1;
+    shade = g[0] >> 16 & 3;
+    if (shade < 2 && !(g[1] & 0x80000000))
+    {
+        fix(&g[2]); /* a color for each cell, not one for all */
+        grids++;
+    }
+    if (shade == 1)
+    {
+        fix(&g[3]); /* a normal for each cell */
+        grids++;
     }
 }
 
@@ -81,10 +106,14 @@ extern "C" void rt_model_relocate(void *file)
         switch (n[0] & 0xF)
         {
             case 0:  /* a model: its points, normals and primitives */
-            case 10: /* the same, drawn after the others */
                 fix(&n[1]);
                 fix(&n[2]);
                 fix(&n[3]);
+                break;
+            case 10: /* the same with a grid, drawn after the others */
+                fix(&n[1]);
+                fix(&n[2]);
+                fix_grid(fix(&n[3]));
                 break;
             case 1: /* group */
                 fix_nodes(&n[6], count, 1);
@@ -133,5 +162,6 @@ extern "C" void rt_model_relocate(void *file)
                 psx_log("model file: a node of kind %u\n", (unsigned)(n[0] & 0xF));
         }
     }
-    psx_log("model file: %u nodes\n", nodes);
+    psx_log("model file: %u nodes, %d grid pointers\n", nodes, grids);
+    grids = 0;
 }

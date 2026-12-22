@@ -75,6 +75,12 @@ And in a level:
 With one controller and the keyboard, two can play: set Keyboard to Player 2 in
 the launcher. The mouse goes with the keyboard.
 
+## Stable 3D
+
+This setting of the launcher (with the hardware renderer) draws models without the
+PS1's wobble and bent textures, and in full detail at any distance: the original
+shows simpler models and ground far away, or leaves them out until they are near.
+
 ## Skip Intros
 
 This setting of the launcher starts the game at the main menu (**Skip to Menu**),

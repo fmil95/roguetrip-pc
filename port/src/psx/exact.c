@@ -23,8 +23,9 @@ typedef struct
     PsxExact e;
 } Slot;
 
-/* By address: 1 MB of consecutive words without two sharing a slot. */
-#define SLOTS (1 << 18)
+/* By address: 4 MB of consecutive words without two sharing a slot (both of the
+ * buffers that the game makes its primitives in). */
+#define SLOTS (1 << 20)
 static Slot slots[SLOTS];
 static uint32_t frame = 2;
 
@@ -93,6 +94,11 @@ void psx_exact_moved(const void *dst, const void *src)
     psx_exact_load(src, was, &e);
     psx_exact_move(&e, was, now);
     psx_exact_store(dst, now, &e);
+}
+
+int psx_exact_enabled(void)
+{
+    return psx_exact_on;
 }
 
 int psx_exact_has(const void *p)

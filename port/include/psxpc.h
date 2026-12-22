@@ -57,6 +57,7 @@ PSXAPI void psx_exact_moved(const void *dst, const void *src);
 PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 /* Whether the word at p has an exact position. */
 PSXAPI int psx_exact_has(const void *p);
+PSXAPI int psx_exact_enabled(void); /* is stable geometry on? */
 PSXAPI void psx_exact_move(PsxExact *e, unsigned int was, unsigned int now);
 /* The GTE's SXY register r (12 to 14) was read, or written. */
 PSXAPI void psx_exact_mfc2(int r, PsxExact *e);

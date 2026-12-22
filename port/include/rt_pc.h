@@ -64,6 +64,7 @@ __declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 __declspec(dllimport) int psx_exact_has(const void *p);
+__declspec(dllimport) int psx_exact_enabled(void);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

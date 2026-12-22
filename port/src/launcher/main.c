@@ -10,7 +10,8 @@
  *   renderer=software | hardware
  *   scaling=nearest | bilinear: how the picture is scaled to the window
  *   filter=off | bilinear: texture filtering (hardware renderer)
- *   stable_geometry=0 | 1: exact vertices and perspective textures (hardware renderer)
+ *   stable_geometry=0 | 1: exact vertices, perspective textures and full detail at a
+ *     distance (hardware renderer)
  *   antialias=0 | 2 | 4 | 8: samples a pixel (hardware renderer)
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
  *   keyboard=1 | 2: the player the keyboard belongs to
