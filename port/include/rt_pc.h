@@ -50,6 +50,8 @@ int rt_skip_intros(void);
 /* The level and the car of the game that skip_intros=2 starts. */
 int rt_start_level(void);
 int rt_start_car(void);
+/* credits_music= in roguetrip.ini: whether the credits after the ending have music. */
+int rt_credits_music(void);
 /* Hor+ (platform.c): the width of a level's 3D view, 320 without it, and
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);
@@ -61,6 +63,8 @@ __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
 #define PSX_KEY_WEAPON_DOWN 8
 #define PSX_KEY_TURBO       16
 #define PSX_KEY_TURBO_START 32
+#define PSX_KEY_USE         64
+#define PSX_KEY_USE_START   128
 __declspec(dllimport) unsigned int psx_shortcuts(int port);
 __declspec(dllimport) int psx_menu_quit(void);
 __declspec(dllimport) int psx_read_disc_file(const char *name, unsigned int offset, void *dst, unsigned int size);

@@ -72,6 +72,7 @@ And in a level:
 | Space | jump (L1 + R1) |
 | Left Shift | turbo, without pressing the gas twice |
 | Right Shift | energy shield, without its button combination |
+| E | under a weapon upgrader: upgrades the chosen weapon, as the right button does |
 
 While a Prowler flies, W, A, S and D do not steer it; the arrows and a controller do,
 as on the PlayStation (up is down). `mouse_speed=200` in `roguetrip.ini` turns it twice
@@ -98,6 +99,10 @@ Quitting that game leads to the main menu.
 With Skip to Game, **Level** is the level it starts in, and the Vacation goes on
 from there; **Auto Mercenary** is who you play as, also the bosses and the two
 bonus vehicles. Big Daddy exists only in Nuke York, so he starts there.
+
+**Enable Credits music** plays a song during the credits after the ending, which were
+silent on the PlayStation. It is on the disc, as the last track, but the game never
+played it.
 
 ## How it is made
 

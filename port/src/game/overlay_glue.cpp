@@ -78,6 +78,11 @@ int rt_skip_intros(void)
     return psx_setting("skip_intros", 0);
 }
 
+int rt_credits_music(void)
+{
+    return psx_setting("credits_music", 1) != 0;
+}
+
 int rt_start_car(void)
 {
     int n = psx_setting("start_car", 0);

@@ -48,6 +48,7 @@ enum
     ID_SKIP,
     ID_LEVEL,
     ID_CAR,
+    ID_CREDITS,
     ID_PLAY
 };
 
@@ -98,7 +99,7 @@ static char exe_dir[MAX_PATH];
 
 static HWND display_box, resolution_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
-static HWND skip_box, level_box, car_box;
+static HWND skip_box, level_box, car_box, credits_check;
 static int starting; /* the game was started and its window is not there yet */
 static HWND scaling_box, filter_box, antialias_box;
 static HWND keyboard_box;
@@ -225,7 +226,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "scaling=", 8) == 0 || strncmp(line, "filter=", 7) == 0 ||
                 strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0 ||
                 strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "start_level=", 12) == 0 ||
-                strncmp(line, "start_car=", 10) == 0)
+                strncmp(line, "start_car=", 10) == 0 || strncmp(line, "credits_music=", 14) == 0)
             {
                 continue;
             }
@@ -258,7 +259,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
             picked(antialias_box, antialias_keys), checked(stable_check));
     fprintf(f, "keyboard=%s\nskip_intros=%s\n", picked(keyboard_box, keyboard_keys), picked(skip_box, skip_keys));
-    fprintf(f, "start_level=%s\nstart_car=%s\n", picked(level_box, level_keys), picked(car_box, car_keys));
+    fprintf(f, "start_level=%s\nstart_car=%s\ncredits_music=%d\n", picked(level_box, level_keys), picked(car_box, car_keys),
+            checked(credits_check));
     fclose(f);
     return 1;
 }
@@ -400,6 +402,8 @@ static void fill_controls(void)
     fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros");
     fill_box(level_box, level_names, level_keys, LEVELS, "start_level");
     fill_box(car_box, car_names, car_keys, CARS, "start_car");
+    ini_get("credits_music", value, sizeof(value));
+    SendMessageA(credits_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
     update_enabled();
 }
 
@@ -613,7 +617,7 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 166, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 200, 0);
     add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 356, 90, 20, 0);
     keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 352, cw, 200, ID_KEYBOARD);
     add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 390, 90, 20, 0);
@@ -622,8 +626,9 @@ static void create_controls(HWND hwnd)
     level_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 340, ID_LEVEL);
     add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 458, 94, 20, 0);
     car_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_CAR);
+    credits_check = add(hwnd, "BUTTON", "Enable Credits music", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 490, 200, 20, ID_CREDITS);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 506, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 540, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -717,7 +722,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(548));
+    SetRect(&rc, 0, 0, scale(376), scale(582));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);

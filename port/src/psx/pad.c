@@ -70,8 +70,9 @@ static volatile int mouse_down[2], mouse_left[2];
 
 /* The rest goes to the game directly, once a frame of a level
  * (psx_shortcuts): Space jumps, left Shift is the turbo, right Shift the
- * energy shield, and the wheel changes weapon. */
-static volatile LONG shield_down, shield_hit, wheel;
+ * energy shield, the wheel changes weapon, and E, which is R1 as well,
+ * upgrades one where that is done. */
+static volatile LONG shield_down, shield_hit, use_down, use_hit, wheel;
 static volatile LONG escape_down, escapes; /* psx_menu_quit */
 
 /* Space and left Shift are buttons outside a level. What they were when
@@ -183,7 +184,7 @@ unsigned int psx_shortcuts(int port)
     }
     if (!playing())
     {
-        JUMP.hit = TURBO.hit = shield_hit = wheel = 0;
+        JUMP.hit = TURBO.hit = shield_hit = use_hit = wheel = 0;
     }
     playing_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
     if (InterlockedExchange(&JUMP.hit, 0) || JUMP.down)
@@ -201,6 +202,14 @@ unsigned int psx_shortcuts(int port)
     if (InterlockedExchange(&shield_hit, 0))
     {
         r |= PSX_KEY_SHIELD;
+    }
+    if (InterlockedExchange(&use_hit, 0))
+    {
+        r |= PSX_KEY_USE | PSX_KEY_USE_START;
+    }
+    if (use_down)
+    {
+        r |= PSX_KEY_USE;
     }
     w = wheel;
     if (turned || w == 0)
@@ -253,7 +262,7 @@ void psx_pad_release(void)
 {
     keys = wasd = 0;
     mouse_down[0] = mouse_down[1] = 0;
-    shield_down = escape_down = 0;
+    shield_down = use_down = escape_down = 0;
     JUMP.down = JUMP.button = TURBO.down = TURBO.button = 0;
 }
 
@@ -300,6 +309,14 @@ void psx_pad_key(int vk, int down)
             shield_hit = 1;
         }
         shield_down = down;
+    }
+    if (vk == 'E')
+    {
+        if (down && !use_down)
+        {
+            use_hit = 1;
+        }
+        use_down = down;
     }
     for (i = 0; i < (int)(sizeof(keymap) / sizeof(keymap[0])); i++)
     {
