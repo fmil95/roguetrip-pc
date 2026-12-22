@@ -54,7 +54,7 @@ An XInput controller is a DualShock, with vibration. The keyboard:
 | --- | --- |
 | D-pad | arrows or WASD |
 | Cross | K, and Space in the menus |
-| Square | J, left Shift |
+| Square | J, and left Shift in the menus |
 | Circle | L, left Ctrl |
 | Triangle | I, Backspace, Esc |
 | L1 / R1 | Q / E |
@@ -69,10 +69,17 @@ And in a level:
 | Right mouse button | special weapon |
 | Mouse wheel | next or previous weapon, as E and Q |
 | Space | jump (L1 + R1) |
+| Left Shift | turbo, without pressing the gas twice |
 | Right Shift | energy shield, without its button combination |
 
 With one controller and the keyboard, two can play: set Keyboard to Player 2 in
 the launcher. The mouse goes with the keyboard.
+
+## Skip Intros
+
+This setting of the launcher starts the game at the main menu (**Skip to Menu**),
+or in the first level of a one-player Vacation at medium difficulty, as Meat Wagon
+(**Skip to Game**). Quitting that game leads to the main menu.
 
 ## How it is made
 

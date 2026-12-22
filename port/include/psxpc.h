@@ -34,6 +34,8 @@ PSXAPI int psx_setting(const char *key, int fallback);
 #define PSX_KEY_SHIELD      2
 #define PSX_KEY_WEAPON_UP   4
 #define PSX_KEY_WEAPON_DOWN 8
+#define PSX_KEY_TURBO       16 /* as long as it is held */
+#define PSX_KEY_TURBO_START 32 /* it was just pressed */
 PSXAPI unsigned int psx_shortcuts(int port);
 
 /* Stable geometry (exact.c): the exact position and depth of a projected

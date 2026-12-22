@@ -14,6 +14,7 @@
  *   antialias=0 | 2 | 4 | 8: samples a pixel (hardware renderer)
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
  *   keyboard=1 | 2: the player the keyboard belongs to
+ *   skip_intros=0 | 1 | 2: start with the intros, at the main menu, or in a game
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -42,6 +43,7 @@ enum
     ID_ANTIALIAS,
     ID_STABLE,
     ID_KEYBOARD,
+    ID_SKIP,
     ID_PLAY,
     ID_QUIT
 };
@@ -59,6 +61,8 @@ static const char *const antialias_keys[] = {"0", "2", "4", "8"};
 static const char *const antialias_names[] = {"Off", "x2", "x4", "x8"};
 static const char *const keyboard_keys[] = {"1", "2"};
 static const char *const keyboard_names[] = {"Player 1", "Player 2"};
+static const char *const skip_keys[] = {"0", "1", "2"};
+static const char *const skip_names[] = {"Don't Skip", "Skip to Menu", "Skip to Game"};
 static const char *const scale_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
 static const char *const scale_names[] = {"Auto (from the resolution)", "Native (1x)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
 
@@ -77,6 +81,7 @@ static char exe_dir[MAX_PATH];
 
 static HWND display_box, resolution_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
+static HWND skip_box;
 static HWND scaling_box, filter_box, antialias_box;
 static HWND keyboard_box;
 static HFONT ui_font;
@@ -200,7 +205,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "pillarbox=", 10) == 0 || strncmp(line, "dither=", 7) == 0 ||
                 strncmp(line, "vsync=", 6) == 0 || strncmp(line, "keyboard=", 9) == 0 ||
                 strncmp(line, "scaling=", 8) == 0 || strncmp(line, "filter=", 7) == 0 ||
-                strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0)
+                strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0 ||
+                strncmp(line, "skip_intros=", 12) == 0)
             {
                 continue;
             }
@@ -232,7 +238,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
             picked(antialias_box, antialias_keys), checked(stable_check));
-    fprintf(f, "keyboard=%s\n", picked(keyboard_box, keyboard_keys));
+    fprintf(f, "keyboard=%s\nskip_intros=%s\n", picked(keyboard_box, keyboard_keys), picked(skip_box, skip_keys));
     fclose(f);
     return 1;
 }
@@ -354,6 +360,7 @@ static void fill_controls(void)
     SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
 
     fill_box(keyboard_box, keyboard_names, keyboard_keys, 2, "keyboard");
+    fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros");
     update_enabled();
 }
 
@@ -565,12 +572,14 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 64, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 98, 0);
     add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 356, 90, 20, 0);
     keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 352, cw, 200, ID_KEYBOARD);
+    add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 390, 90, 20, 0);
+    skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 386, cw, 200, ID_SKIP);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 404, 90, 28, ID_PLAY);
-    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 404, 90, 28, ID_QUIT);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 176, 438, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Quit", BS_PUSHBUTTON | WS_TABSTOP, 274, 438, 90, 28, ID_QUIT);
     fill_controls();
 }
 
@@ -653,7 +662,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(446));
+    SetRect(&rc, 0, 0, scale(376), scale(480));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);

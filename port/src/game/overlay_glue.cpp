@@ -73,4 +73,9 @@ int rt_test_level(int level)
     return n >= 0 && n < 12 && level >= 0 && level < 12 ? n : level;
 }
 
+int rt_skip_intros(void)
+{
+    return psx_setting("skip_intros", 0);
+}
+
 } /* extern "C" */

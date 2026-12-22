@@ -34,7 +34,6 @@ enum
     PAD_CIRCLE = 0x2000,
     PAD_CROSS = 0x4000,
     PAD_SQUARE = 0x8000,
-    PAD_SPACE = 0x10000, /* Space as Cross, apart from the K key */
 };
 
 static u_char *pad_buf[2];
@@ -52,7 +51,7 @@ static const struct
     {VK_LEFT, PAD_LEFT},      {'A', PAD_LEFT},
     {VK_RIGHT, PAD_RIGHT},    {'D', PAD_RIGHT},
     {'I', PAD_TRIANGLE},      {VK_BACK, PAD_TRIANGLE}, {VK_ESCAPE, PAD_TRIANGLE},
-    {'J', PAD_SQUARE},        {VK_LSHIFT, PAD_SQUARE},
+    {'J', PAD_SQUARE},
     {'K', PAD_CROSS},
     {'L', PAD_CIRCLE},        {VK_LCONTROL, PAD_CIRCLE},
     {'Q', PAD_L1},            {'E', PAD_R1},
@@ -69,9 +68,22 @@ static const unsigned mouse_bit[2] = {PAD_R2, PAD_L2};
 static volatile int mouse_down[2], mouse_left[2];
 
 /* The rest goes to the game directly, once a frame of a level
- * (psx_shortcuts): Space jumps, right Shift is the energy shield, and the
- * wheel changes weapon. */
-static volatile LONG jump_down, jump_hit, shield_down, shield_hit, wheel;
+ * (psx_shortcuts): Space jumps, left Shift is the turbo, right Shift the
+ * energy shield, and the wheel changes weapon. */
+static volatile LONG shield_down, shield_hit, wheel;
+
+/* Space and left Shift are buttons outside a level. What they were when
+ * pressed stays so until they are let go. */
+typedef struct DualKey
+{
+    int vk;
+    unsigned bit;
+    volatile LONG button;    /* held, as that button */
+    volatile LONG down, hit; /* held, as the game's own; and pressed since it asked */
+} DualKey;
+static DualKey dual[] = {{VK_SPACE, PAD_CROSS}, {VK_LSHIFT, PAD_SQUARE}};
+#define JUMP  dual[0]
+#define TURBO dual[1]
 static volatile unsigned playing_at; /* when the game last asked, or 0 */
 
 static int playing(void)
@@ -124,12 +136,20 @@ unsigned int psx_shortcuts(int port)
     }
     if (!playing())
     {
-        jump_hit = shield_hit = wheel = 0;
+        JUMP.hit = TURBO.hit = shield_hit = wheel = 0;
     }
     playing_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
-    if (InterlockedExchange(&jump_hit, 0) || jump_down)
+    if (InterlockedExchange(&JUMP.hit, 0) || JUMP.down)
     {
         r |= PSX_KEY_JUMP;
+    }
+    if (InterlockedExchange(&TURBO.hit, 0))
+    {
+        r |= PSX_KEY_TURBO | PSX_KEY_TURBO_START;
+    }
+    if (TURBO.down)
+    {
+        r |= PSX_KEY_TURBO;
     }
     if (InterlockedExchange(&shield_hit, 0))
     {
@@ -154,30 +174,35 @@ void psx_pad_release(void)
 {
     keys = 0;
     mouse_down[0] = mouse_down[1] = 0;
-    jump_down = shield_down = 0;
+    shield_down = 0;
+    JUMP.down = JUMP.button = TURBO.down = TURBO.button = 0;
 }
 
 void psx_pad_key(int vk, int down)
 {
     int i;
 
-    if (vk == VK_SPACE)
+    for (i = 0; i < 2; i++)
     {
-        /* Cross in the menus. What it is stays so until it is let go. */
+        DualKey *k = &dual[i];
+
+        if (k->vk != vk)
+        {
+            continue;
+        }
         if (!down)
         {
-            jump_down = 0;
-            keys &= ~PAD_SPACE;
+            k->down = k->button = 0;
         }
-        else if (!jump_down && !(keys & PAD_SPACE))
+        else if (!k->down && !k->button)
         {
             if (playing())
             {
-                jump_down = jump_hit = 1;
+                k->down = k->hit = 1;
             }
             else
             {
-                keys |= PAD_SPACE;
+                k->button = 1;
             }
         }
     }
@@ -421,7 +446,7 @@ void psx_pad_vblank(void)
         bits |= scripted_buttons(port, &plugged);
         if (port == keyboard - 1)
         {
-            bits |= (keys & 0xFFFF) | mouse | (keys & PAD_SPACE ? PAD_CROSS : 0);
+            bits |= keys | mouse | (JUMP.button ? JUMP.bit : 0) | (TURBO.button ? TURBO.bit : 0);
         }
         if (!connected && !plugged)
         {
