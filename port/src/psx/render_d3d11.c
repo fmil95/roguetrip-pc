@@ -399,6 +399,7 @@ static HWND swap_hwnd;
 static int swap_w, swap_h;
 
 static Vtx verts[MAX_VERTS];
+static unsigned batch = 1; /* counts the times verts was sent off */
 static int nverts;
 static Range ranges[MAX_RANGES];
 static int nranges;
@@ -719,6 +720,7 @@ static void flush(void)
     Consts c;
     int i;
 
+    batch++;
     if (nverts == 0)
     {
         nranges = 0;
@@ -989,6 +991,72 @@ static void grow(Vtx *o)
     }
 }
 
+/* Some models have a see-through layer right on top of a solid one (the foam of So Cal's
+ * wave). A solid triangle of those must keep its size: grown over its neighbor, it would
+ * wipe out a strip of the layer that is there already, a dark line. So the grown triangles
+ * not sent off yet are remembered by their corners, for the layer to find its own. */
+#define GROWN 32768 /* a power of 2 */
+static struct
+{
+    uint64_t key;
+    unsigned batch;
+    int at; /* in verts */
+    float x[3], y[3];
+} grown[GROWN];
+
+/* the same for the corners in any order */
+static uint64_t corners_key(const Vtx *o)
+{
+    uint64_t key = 0;
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        uint32_t w[3];
+        uint64_t k;
+
+        memcpy(&w[0], &o[i].x, 4);
+        memcpy(&w[1], &o[i].y, 4);
+        memcpy(&w[2], &o[i].z, 4);
+        k = (w[0] | (uint64_t)w[1] << 32) * 0x9E3779B97F4A7C15u;
+        k = ((k ^ k >> 29) + w[2]) * 0xBF58476D1CE4E5B9u;
+        key += k ^ k >> 32;
+    }
+    return key;
+}
+
+static void grow_solid(Vtx *o)
+{
+    uint64_t key = corners_key(o);
+    int n = (int)(key & (GROWN - 1)), i;
+
+    grown[n].key = key;
+    grown[n].batch = batch;
+    grown[n].at = (int)(o - verts);
+    for (i = 0; i < 3; i++)
+    {
+        grown[n].x[i] = o[i].x;
+        grown[n].y[i] = o[i].y;
+    }
+    grow(o);
+}
+
+/* A see-through triangle: a solid one just under it gets its own size back. */
+static void ungrow_under(const Vtx *o)
+{
+    uint64_t key = corners_key(o);
+    int n = (int)(key & (GROWN - 1)), i;
+
+    if (grown[n].key == key && grown[n].batch == batch)
+    {
+        for (i = 0; i < 3; i++)
+        {
+            verts[grown[n].at + i].x = grown[n].x[i];
+            verts[grown[n].at + i].y = grown[n].y[i];
+        }
+    }
+}
+
 void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, const GpuVertex *c)
 {
     int64_t area = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(b->y - a->y) * (c->x - a->x);
@@ -1058,9 +1126,13 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
             }
-            if (front && !st->semi)
+            if (st->semi)
             {
-                grow(o);
+                ungrow_under(o);
+            }
+            else if (front)
+            {
+                grow_solid(o);
             }
         }
         set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));

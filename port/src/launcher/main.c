@@ -51,11 +51,11 @@ enum
     ID_PLAY
 };
 
-static const char *const display_keys[] = {"fullscreen", "horplus", "windowed", "borderless"};
-static const char *const display_names[] = {"Fullscreen", "Hor+", "Windowed", "Borderless"};
+static const char *const display_keys[] = {"fullscreen", "horplus", "borderless", "windowed"};
+static const char *const display_names[] = {"Fullscreen", "Hor+", "Borderless", "Windowed"};
 #define DISPLAYS 4
 static const char *const renderer_keys[] = {"software", "hardware"};
-static const char *const renderer_names[] = {"Software", "Hardware (Direct3D 11)"};
+static const char *const renderer_names[] = {"Software", "Direct3D 11"};
 static const char *const scaling_keys[] = {"nearest", "bilinear"};
 static const char *const scaling_names[] = {"Nearest", "Bilinear"};
 static const char *const filter_keys[] = {"off", "bilinear"};
@@ -93,7 +93,7 @@ static int mode_count;
 
 static char ini_path[MAX_PATH];
 static char exe_dir[MAX_PATH];
-#define DEFAULT_DISPLAY 2 /* windowed */
+#define DEFAULT_DISPLAY 3 /* windowed */
 #define TITLE "Rogue Trip: Vacation 2012"
 
 static HWND display_box, resolution_box, renderer_box, scale_box;

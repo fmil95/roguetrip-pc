@@ -63,6 +63,7 @@ __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
 #define PSX_KEY_TURBO_START 32
 __declspec(dllimport) unsigned int psx_shortcuts(int port);
 __declspec(dllimport) int psx_menu_quit(void);
+__declspec(dllimport) int psx_read_disc_file(const char *name, unsigned int offset, void *dst, unsigned int size);
 __declspec(dllimport) int psx_mouse_steer(int port, int *x, int *y);
 /* Stable geometry (psxpc.h) */
 __declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
