@@ -37,12 +37,19 @@ PSXAPI int psx_setting(const char *key, int fallback);
 #define PSX_KEY_TURBO       16 /* as long as it is held */
 #define PSX_KEY_TURBO_START 32 /* it was just pressed */
 PSXAPI unsigned int psx_shortcuts(int port);
+/* For each frame of the main menu: Escape twice closes the game. Whether it
+ * waits for the second time. */
+PSXAPI int psx_menu_quit(void);
+/* For each frame in which the player of a port flies a Prowler: how far the
+ * mouse moved since the last one, right and down positive. 0 if the mouse is
+ * the other player's. Meanwhile W, A, S and D are no D-pad. */
+PSXAPI int psx_mouse_steer(int port, int *x, int *y);
 
 /* Stable geometry (exact.c): the exact position and depth of a projected
  * vertex, kept beside its packed 16-bit x, y (`word`). */
 typedef struct PsxExact
 {
-    float x, y, z; /* screen position as the GTE has it, and depth */
+    float x, y, z; /* screen position as the GTE has it, and depth: negative behind the camera, never 0 */
     unsigned int word;
     int ok;
 } PsxExact;
@@ -55,6 +62,9 @@ PSXAPI void psx_exact_copy(const void *dst, const void *src);
 PSXAPI void psx_exact_moved(const void *dst, const void *src);
 /* gte_ldsxy3 of the words at a, b and c. */
 PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
+/* The translation just loaded is matrix m * vector v / 4096: keeps what the
+ * division dropped, up to a unit, which would open cracks between models. */
+PSXAPI void psx_exact_ldtr(const void *m, const void *v);
 /* Whether the word at p has an exact position. */
 PSXAPI int psx_exact_has(const void *p);
 PSXAPI int psx_exact_enabled(void); /* is stable geometry on? */

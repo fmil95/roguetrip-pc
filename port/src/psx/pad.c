@@ -39,6 +39,7 @@ enum
 static u_char *pad_buf[2];
 static int pad_started;
 static volatile unsigned keys;
+static volatile unsigned wasd; /* the D-pad's buttons held with W, A, S and D */
 
 static const struct
 {
@@ -71,6 +72,7 @@ static volatile int mouse_down[2], mouse_left[2];
  * (psx_shortcuts): Space jumps, left Shift is the turbo, right Shift the
  * energy shield, and the wheel changes weapon. */
 static volatile LONG shield_down, shield_hit, wheel;
+static volatile LONG escape_down, escapes; /* psx_menu_quit */
 
 /* Space and left Shift are buttons outside a level. What they were when
  * pressed stays so until they are let go. */
@@ -86,9 +88,54 @@ static DualKey dual[] = {{VK_SPACE, PAD_CROSS}, {VK_LSHIFT, PAD_SQUARE}};
 #define TURBO dual[1]
 static volatile unsigned playing_at; /* when the game last asked, or 0 */
 
+static int keyboard_port(void);
+
 static int playing(void)
 {
     return playing_at != 0 && psx_vblank_count - playing_at < 15;
+}
+
+/* The Prowler, a missile the player flies, is steered with the mouse. */
+static volatile LONG moved_x, moved_y;
+static volatile unsigned steering_at; /* when the game last asked, or 0 */
+
+int psx_pad_steering(void)
+{
+    return steering_at != 0 && psx_vblank_count - steering_at < 15;
+}
+
+/* The mouse moved: right and down are positive. */
+void psx_pad_move(int x, int y)
+{
+    InterlockedExchangeAdd(&moved_x, x);
+    InterlockedExchangeAdd(&moved_y, y);
+}
+
+int psx_mouse_steer(int port, int *x, int *y)
+{
+    static int speed = -1;
+    int was = psx_pad_steering();
+
+    *x = *y = 0;
+    if (port != keyboard_port())
+    {
+        return 0;
+    }
+    if (speed < 0)
+    {
+        speed = psx_setting("mouse_speed", 100);
+        speed = speed < 1 ? 1 : speed > 1000 ? 1000 : speed;
+    }
+    steering_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
+    *x = InterlockedExchange(&moved_x, 0);
+    *y = InterlockedExchange(&moved_y, 0);
+    if (!was)
+    {
+        *x = *y = 0; /* from before it was launched */
+    }
+    *x = *x * speed / 100;
+    *y = *y * speed / 100;
+    return 1;
 }
 
 void psx_pad_mouse(int button, int down)
@@ -169,12 +216,44 @@ unsigned int psx_shortcuts(int port)
     return r;
 }
 
+/* The main menu asks this each frame: Escape twice closes the game. Returns
+ * whether it waits for the second time. What was pressed before the menu
+ * came up does not count. */
+int psx_menu_quit(void)
+{
+    static unsigned asked_at, first_at;
+    static int waiting;
+    unsigned now = psx_vblank_count;
+    LONG n = InterlockedExchange(&escapes, 0);
+
+    if (now - asked_at > 15)
+    {
+        n = 0;
+        waiting = 0;
+    }
+    asked_at = now;
+    if (waiting && now - first_at > 180)
+    {
+        waiting = 0;
+    }
+    if (n >= 2 || (n == 1 && waiting))
+    {
+        psx_quit();
+    }
+    if (n == 1)
+    {
+        waiting = 1;
+        first_at = now;
+    }
+    return waiting;
+}
+
 /* Lets go of everything, when the window loses the keyboard. */
 void psx_pad_release(void)
 {
-    keys = 0;
+    keys = wasd = 0;
     mouse_down[0] = mouse_down[1] = 0;
-    shield_down = 0;
+    shield_down = escape_down = 0;
     JUMP.down = JUMP.button = TURBO.down = TURBO.button = 0;
 }
 
@@ -206,6 +285,14 @@ void psx_pad_key(int vk, int down)
             }
         }
     }
+    if (vk == VK_ESCAPE)
+    {
+        if (down && !escape_down)
+        {
+            InterlockedIncrement(&escapes);
+        }
+        escape_down = down;
+    }
     if (vk == VK_RSHIFT)
     {
         if (down && !shield_down)
@@ -218,13 +305,15 @@ void psx_pad_key(int vk, int down)
     {
         if (keymap[i].vk == vk)
         {
+            volatile unsigned *held = vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D' ? &wasd : &keys;
+
             if (down)
             {
-                keys |= keymap[i].bit;
+                *held |= keymap[i].bit;
             }
             else
             {
-                keys &= ~keymap[i].bit;
+                *held &= ~keymap[i].bit;
             }
         }
     }
@@ -446,7 +535,7 @@ void psx_pad_vblank(void)
         bits |= scripted_buttons(port, &plugged);
         if (port == keyboard - 1)
         {
-            bits |= keys | mouse | (JUMP.button ? JUMP.bit : 0) | (TURBO.button ? TURBO.bit : 0);
+            bits |= keys | mouse | (psx_pad_steering() ? 0 : wasd) | (JUMP.button ? JUMP.bit : 0) | (TURBO.button ? TURBO.bit : 0);
         }
         if (!connected && !plugged)
         {

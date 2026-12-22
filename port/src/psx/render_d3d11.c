@@ -36,6 +36,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -939,14 +940,79 @@ static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
 #define MIN3(a, b, c) ((a) < (b) ? ((a) < (c) ? (a) : (c)) : ((b) < (c) ? (b) : (c)))
 #define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
 
+/* Models do not always meet to the last bit: a corner of one may lie on another's
+ * edge, rounded to a whole unit. Moves the edges of an exact triangle out by about
+ * a unit, so that nothing shows between them. */
+#define GROW_UNIT 220.0 /* a unit's size on the screen at a depth of 1 */
+#define GROW_MAX 1.0   /* of the PS1's pixels */
+static void grow(Vtx *o)
+{
+    double nx[3], ny[3], x[3], y[3];
+    double area = ((double)o[1].x - o[0].x) * ((double)o[2].y - o[0].y) - ((double)o[1].y - o[0].y) * ((double)o[2].x - o[0].x);
+    double least = 0.5 / scale;
+    int i;
+
+    if (area < 0.01 && area > -0.01)
+    {
+        return;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        /* the edge from corner i to the next: which way is out */
+        const Vtx *a = &o[i], *b = &o[(i + 1) % 3];
+        double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
+        double len = sqrt(dx * dx + dy * dy);
+
+        if (len < 1e-6)
+        {
+            return;
+        }
+        len = area > 0 ? len : -len;
+        nx[i] = dy / len;
+        ny[i] = -dx / len;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        int p = (i + 2) % 3;
+        double by = GROW_UNIT / o[i].z;
+        double d = 1.0 + nx[p] * nx[i] + ny[p] * ny[i];
+
+        by = by < least ? least : by > GROW_MAX ? GROW_MAX : by;
+        d = by / (d < 0.25 ? 0.25 : d); /* a sharp corner does not go far */
+        x[i] = o[i].x + (nx[p] + nx[i]) * d;
+        y[i] = o[i].y + (ny[p] + ny[i]) * d;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        o[i].x = (float)x[i];
+        o[i].y = (float)y[i];
+    }
+}
+
 void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, const GpuVertex *c)
 {
     int64_t area = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(b->y - a->y) * (c->x - a->x);
     int x0 = MIN3(a->x, b->x, c->x), x1 = MAX3(a->x, b->x, c->x) - 1;
     int y0 = MIN3(a->y, b->y, c->y), y1 = MAX3(a->y, b->y, c->y) - 1;
     int pass[2], blend[2], n, i;
+    int front = 1; /* no corner is behind the camera, or right at it */
 
     if (st->exact)
+    {
+        front = a->ez >= 1 && b->ez >= 1 && c->ez >= 1;
+    }
+    if (st->exact && !front)
+    {
+        if (a->ez <= 0 && b->ez <= 0 && c->ez <= 0)
+        {
+            return;
+        }
+        x0 = y0 = 0;
+        x1 = 1023;
+        y1 = psx_vram_h - 1;
+        area = 1;
+    }
+    else if (st->exact)
     {
         double fx0 = MIN3(a->ex, b->ex, c->ex), fx1 = MAX3(a->ex, b->ex, c->ex);
         double fy0 = MIN3(a->ey, b->ey, c->ey), fy1 = MAX3(a->ey, b->ey, c->ey);
@@ -991,6 +1057,10 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].x = in[k]->ex;
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
+            }
+            if (front && !st->semi)
+            {
+                grow(o);
             }
         }
         set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));

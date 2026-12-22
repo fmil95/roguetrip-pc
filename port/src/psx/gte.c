@@ -38,6 +38,7 @@ typedef struct
     int16_t zsf3, zsf4;
     uint32_t flag;
     PsxExact exact[3]; /* SXY0..2 before rounding (exact.c) */
+    int tr_rest[3];    /* what the translation lost to rounding, in 4096ths (psx_exact_ldtr) */
 } Gte;
 
 static Gte g;
@@ -254,12 +255,22 @@ static void rtp(int i, int sf, int last)
     mac0_check(sxv);
     mac0_check(syv);
     push_sxy(lim_sxy(1, sxv >> 16), lim_sxy(2, syv >> 16));
-    if (psx_exact_on && m3 >= 4096)
+    if (psx_exact_on)
     {
-        /* the same projection without rounding, or the limits on its parts */
+        /* the same projection without rounding, or the limits on its parts.
+         * Behind the camera too: with its depth the renderer cuts a polygon
+         * where it should, and not at coordinates the GTE limited. */
         PsxExact *e = &g.exact[2];
-        double k = (double)g.h / (double)m3;
+        double k;
 
+        m1 += g.tr_rest[0];
+        m2 += g.tr_rest[1];
+        m3 += g.tr_rest[2];
+        if (m3 > -64 && m3 < 64)
+        {
+            m3 = m3 < 0 ? -64 : 64;
+        }
+        k = (double)g.h / (double)m3;
         e->x = (float)(g.ofx / 65536.0 + (double)m1 * k);
         e->y = (float)(g.ofy / 65536.0 + (double)m2 * k);
         e->z = (float)((double)m3 / 4096.0);
@@ -397,6 +408,10 @@ void psx_gte_op(unsigned long cmd)
                 const PsxExact *a = &g.exact[0], *b = &g.exact[1], *c = &g.exact[2];
                 double area = ((double)b->x - a->x) * ((double)c->y - a->y) - ((double)b->y - a->y) * ((double)c->x - a->x);
 
+                if ((a->z < 0) ^ (b->z < 0) ^ (c->z < 0))
+                {
+                    area = -area; /* a corner behind the camera is mirrored */
+                }
                 g.mac[0] = area > 2e9 ? 2000000000 : area < -2e9 ? -2000000000 : area > 0 ? (int32_t)ceil(area) : (int32_t)floor(area);
             }
             break;
@@ -643,6 +658,7 @@ void psx_gte_ldopv2(const void *v)
 
 void psx_gte_ldtr(long x, long y, long z)
 {
+    g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = x;
     g.tr[1] = y;
     g.tr[2] = z;
@@ -660,6 +676,7 @@ void psx_gte_SetColorMatrix(const void *m) { load_matrix(g.lcm, m); }
 void psx_gte_SetTransMatrix(const void *m)
 {
     const MATRIX *x = (const MATRIX *)m;
+    g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = x->t[0];
     g.tr[1] = x->t[1];
     g.tr[2] = x->t[2];
@@ -668,6 +685,7 @@ void psx_gte_SetTransMatrix(const void *m)
 void psx_gte_SetTransVector(const void *v)
 {
     const int32_t *l = (const int32_t *)v;
+    g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = l[0];
     g.tr[1] = l[1];
     g.tr[2] = l[2];
@@ -852,6 +870,28 @@ void psx_exact_mtc2(int r, const PsxExact *e)
     }
 }
 
+void psx_exact_ldtr(const void *m, const void *v)
+{
+    const MATRIX *x = (const MATRIX *)m;
+    const int32_t *l = (const int32_t *)v;
+    int64_t rest[3];
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        rest[i] = (int64_t)x->m[i][0] * l[0] + (int64_t)x->m[i][1] * l[1] + (int64_t)x->m[i][2] * l[2] -
+                  (int64_t)g.tr[i] * 4096;
+        if (rest[i] < -3 * 4096 || rest[i] > 3 * 4096)
+        {
+            return; /* it was something else */
+        }
+    }
+    for (i = 0; i < 3; i++)
+    {
+        g.tr_rest[i] = (int)rest[i];
+    }
+}
+
 void psx_exact_ldsxy3(const void *a, const void *b, const void *c)
 {
     const uint32_t *w[3];
@@ -907,6 +947,7 @@ void psx_gte_get_rot(MATRIX *m)
 void psx_gte_set_rot_trans(const MATRIX *m)
 {
     memcpy(g.rt, m->m, sizeof(g.rt));
+    g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = m->t[0];
     g.tr[1] = m->t[1];
     g.tr[2] = m->t[2];

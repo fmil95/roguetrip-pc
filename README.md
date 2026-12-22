@@ -68,9 +68,16 @@ And in a level:
 | Left mouse button | machine gun |
 | Right mouse button | special weapon |
 | Mouse wheel | next or previous weapon, as E and Q |
+| Mouse movement | steers the Prowler: up is up |
 | Space | jump (L1 + R1) |
 | Left Shift | turbo, without pressing the gas twice |
 | Right Shift | energy shield, without its button combination |
+
+While a Prowler flies, W, A, S and D do not steer it; the arrows and a controller do,
+as on the PlayStation (up is down). `mouse_speed=200` in `roguetrip.ini` turns it twice
+as fast as the usual 100.
+
+In the main menu, Esc twice closes the game.
 
 With one controller and the keyboard, two can play: set Keyboard to Player 2 in
 the launcher. The mouse goes with the keyboard.
@@ -80,6 +87,7 @@ the launcher. The mouse goes with the keyboard.
 This setting of the launcher (with the hardware renderer) draws models without the
 PS1's wobble and bent textures, and in full detail at any distance: the original
 shows simpler models and ground far away, or leaves them out until they are near.
+It also closes the cracks the original shows between pieces of the ground.
 
 ## Skip Intros
 

@@ -130,6 +130,7 @@ extern int psx_opt_bilinear;  /* scaling=: 1 (bilinear) smooths the picture as i
 extern int psx_opt_filter;    /* filter=: 1 (bilinear) smooths textures (hardware renderer) */
 extern int psx_exact_on;      /* stable_geometry=: 1 draws polygons from exact positions, with their depth (exact.c) */
 void psx_exact_frame(void);
+void psx_quit(void); /* closes the game */
 extern int psx_opt_antialias; /* antialias=: 0, 2, 4 or 8 samples a pixel (hardware renderer) */
 extern int psx_opt_vsync;     /* vsync=: 1 waits for the monitor's refresh (hardware renderer) */
 /* Where in a window of cw x ch a frame of w x h goes (platform.c). */
@@ -186,6 +187,8 @@ void psx_audio_start(void);
 void psx_pad_key(int vk, int down);
 void psx_pad_mouse(int button, int down); /* 0 left, 1 right */
 void psx_pad_wheel(int notches);
+void psx_pad_move(int x, int y);
+int psx_pad_steering(void); /* is the mouse flying a Prowler? */
 void psx_pad_release(void);
 
 /* ---- libapi.c (events) ----------------------------------------------------- */

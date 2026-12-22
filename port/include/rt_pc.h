@@ -59,12 +59,15 @@ __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
 #define PSX_KEY_TURBO       16
 #define PSX_KEY_TURBO_START 32
 __declspec(dllimport) unsigned int psx_shortcuts(int port);
+__declspec(dllimport) int psx_menu_quit(void);
+__declspec(dllimport) int psx_mouse_steer(int port, int *x, int *y);
 /* Stable geometry (psxpc.h) */
 __declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 __declspec(dllimport) int psx_exact_has(const void *p);
 __declspec(dllimport) int psx_exact_enabled(void);
+__declspec(dllimport) void psx_exact_ldtr(const void *m, const void *v);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

@@ -54,6 +54,11 @@ static void quit(UINT code)
     ExitProcess(code);
 }
 
+void psx_quit(void)
+{
+    quit(0);
+}
+
 void psx_fatal(const char *fmt, ...)
 {
     va_list ap;
@@ -456,6 +461,35 @@ static void pad_mouse(HWND hwnd, int button, int down, WPARAM held)
     }
 }
 
+/* How far the mouse moved, whether or not the pointer can. */
+static void raw_mouse(HRAWINPUT h)
+{
+    static LONG last_x, last_y;
+    static int known;
+    RAWINPUT in;
+    UINT size = sizeof(in);
+    const RAWMOUSE *m = &in.data.mouse;
+
+    if (GetRawInputData(h, RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1 || in.header.dwType != RIM_TYPEMOUSE)
+    {
+        return;
+    }
+    if (!(m->usFlags & MOUSE_MOVE_ABSOLUTE))
+    {
+        psx_pad_move(m->lLastX, m->lLastY);
+        return;
+    }
+    /* a remote desktop or a tablet: the place on a screen of 65536 x 65536 */
+    if (known)
+    {
+        psx_pad_move((m->lLastX - last_x) * GetSystemMetrics(SM_CXSCREEN) / 65536,
+                     (m->lLastY - last_y) * GetSystemMetrics(SM_CYSCREEN) / 65536);
+    }
+    known = 1;
+    last_x = m->lLastX;
+    last_y = m->lLastY;
+}
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg)
@@ -478,7 +512,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case WM_SETCURSOR:
-            if ((display_mode != DISPLAY_WINDOWED) && LOWORD(lp) == HTCLIENT)
+            if ((display_mode != DISPLAY_WINDOWED || psx_pad_steering()) && LOWORD(lp) == HTCLIENT)
             {
                 SetCursor(NULL);
                 return TRUE;
@@ -521,6 +555,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 psx_pad_mouse(1, 0);
             }
             return 0;
+        case WM_INPUT:
+            raw_mouse((HRAWINPUT)lp);
+            break; /* DefWindowProc frees it */
         case WM_MOUSEWHEEL:
         {
             static int turned; /* fine wheels send parts of a notch */
@@ -617,6 +654,15 @@ static void create_window(void)
     }
     window = CreateWindowExA(ex, "RogueTripPC", GAME_TITLE, style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
                              NULL, wc.hInstance, NULL);
+    {
+        RAWINPUTDEVICE mouse = {1, 2, 0, NULL}; /* generic desktop, mouse; while the game has the focus */
+
+        mouse.hwndTarget = window;
+        if (!RegisterRawInputDevices(&mouse, 1, sizeof(mouse)))
+        {
+            psx_log("mouse: no raw input (error %lu)\n", GetLastError());
+        }
+    }
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
 
