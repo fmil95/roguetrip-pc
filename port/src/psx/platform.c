@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "disc.h"
 #include "psx_internal.h"
 #include "psxpc.h"
 
@@ -103,7 +104,6 @@ static void trim(char *s)
     }
 }
 
-/* Disc image: first command-line argument, else "disc=" in roguetrip.ini. */
 static int dump_frames; /* dump=N: save the screen every N vertical blanks */
 /* Video settings (written by launcher.exe):
  *   display=windowed | fullscreen | borderless | horplus (borderless, with a wider 3D view)
@@ -116,24 +116,29 @@ enum
     DISPLAY_FULLSCREEN,
     DISPLAY_BORDERLESS
 };
-static int display_mode = DISPLAY_WINDOWED;
-static int res_w = 960, res_h = 720, res_hz = 0;
+/* What is not in roguetrip.ini is as the launcher has it at first (its main.c). */
+static int display_mode = DISPLAY_BORDERLESS;
+static int res_w = 960, res_h = 720, res_hz = 0; /* the display's own, when not given */
 static int res_given; /* resolution= was in the settings */
 static int horplus;  /* display=horplus, or horplus=1 with any display= */
 static int render_hw = 1;    /* renderer=hardware (the default) or software */
-static int render_scale = 4; /* scale=: VRAM resolution for it, 0 = from the screen */
+static int render_scale = 0; /* scale=: VRAM resolution for it, 0 = from the screen */
 int psx_wide_w;
 int psx_vram_h = 512;
 int psx_vram_ymask = 511;
 int psx_opt_pillarbox = -1; /* not given: on in fullscreen, off elsewhere */
-int psx_opt_dither = 1;
+int psx_opt_dither = 0;
 int psx_opt_vsync = 1;
 int psx_opt_bilinear = 0;
 int psx_opt_filter = 0;
-int psx_opt_antialias = 0;
+int psx_opt_antialias = 8;
+/* The disc image is the first command-line argument, else disc= in roguetrip.ini, else what is in the disk folder. */
 static void load_config(int argc, char **argv)
 {
     char path[MAX_PATH];
+    char disc[MAX_PATH] = "";
+    DEVMODEA cur;
+    int wide = 1; /* display=horplus */
     char line[1024];
     FILE *f;
     char *p;
@@ -151,9 +156,17 @@ static void load_config(int argc, char **argv)
 
     if (argc > 1)
     {
-        strncpy(disc_path, argv[1], sizeof(disc_path) - 1);
-        trim(disc_path);
+        snprintf(disc, sizeof(disc), "%s", argv[1]);
     }
+    memset(&cur, 0, sizeof(cur));
+    cur.dmSize = sizeof(cur);
+    if (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &cur))
+    {
+        res_w = cur.dmPelsWidth;
+        res_h = cur.dmPelsHeight;
+        res_hz = cur.dmDisplayFrequency;
+    }
+    psx_exact_draw = 1;
     snprintf(path, sizeof(path), "%sroguetrip.ini", base_dir);
     f = fopen(path, "r");
     if (f != NULL)
@@ -161,14 +174,9 @@ static void load_config(int argc, char **argv)
         while (fgets(line, sizeof(line), f) != NULL)
         {
             trim(line);
-            if (disc_path[0] == 0 && strncmp(line, "disc=", 5) == 0)
+            if (disc[0] == 0 && strncmp(line, "disc=", 5) == 0)
             {
-                p = line + 5;
-                while (*p == ' ' || *p == '"')
-                {
-                    p++;
-                }
-                strncpy(disc_path, p, sizeof(disc_path) - 1);
+                snprintf(disc, sizeof(disc), "%s", line + 5);
             }
             if (strncmp(line, "dump=", 5) == 0)
             {
@@ -176,6 +184,7 @@ static void load_config(int argc, char **argv)
             }
             if (strncmp(line, "display=", 8) == 0)
             {
+                wide = 0;
                 if (_stricmp(line + 8, "fullscreen") == 0)
                 {
                     display_mode = DISPLAY_FULLSCREEN;
@@ -187,7 +196,7 @@ static void load_config(int argc, char **argv)
                 else if (_stricmp(line + 8, "horplus") == 0)
                 {
                     display_mode = DISPLAY_BORDERLESS;
-                    horplus = 1;
+                    wide = 1;
                 }
                 else
                 {
@@ -253,11 +262,11 @@ static void load_config(int argc, char **argv)
     {
         psx_opt_pillarbox = display_mode == DISPLAY_FULLSCREEN;
     }
-    if (disc_path[0] == 0)
+    horplus = horplus || wide;
+    disc_make_folder(base_dir);
+    if (!disc_find(base_dir, disc, disc_path, sizeof(disc_path)))
     {
-        psx_fatal("No disc image.\n\nPass the path of your Rogue Trip (USA) .bin or .cue on the command line, "
-                  "or put a line\n\n    disc=C:\\path\\to\\Rogue Trip (USA).bin\n\nin %sroguetrip.ini.",
-                  base_dir);
+        psx_fatal("%s", DISC_MISSING);
     }
 }
 
@@ -1330,7 +1339,7 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
         render_scale = (h + 239) / 240;
     }
     psx_exact_draw = render_init(render_hw, render_scale) && psx_exact_draw; /* the software renderer has no use for it */
-    psx_fps60 = psx_setting("fps_limit", 20) >= 60;
+    psx_fps60 = psx_setting("fps_limit", 60) >= 60;
     psx_exact_on = psx_exact_draw || psx_fps60; /* pictures between steps move what was drawn */
     psx_gte_init();
     trace_init();

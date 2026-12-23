@@ -71,6 +71,7 @@ add_library(psx SHARED
     ${PORT}/src/psx/behind.c
     ${PORT}/src/psx/libgte.c
     ${PORT}/src/psx/cd.c
+    ${PORT}/src/psx/disc.c
     ${PORT}/src/psx/mdec.c
     ${PORT}/src/psx/pad.c
     ${PORT}/src/psx/binds.c
@@ -143,10 +144,14 @@ set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT roguetrip)
 
 # picks the video settings and the disc image, and starts the game
 add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c
-    ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c)
+    ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c ${PORT}/src/psx/disc.c)
 target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 shell32 user32 winhttp xinput)
 target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}")
 set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+# where the player puts the disc image (disc.c)
+add_custom_command(TARGET launcher POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:launcher>/disk)
 
 if(GAME_ASAN)
     target_compile_options(game PRIVATE /fsanitize=address /fsanitize-recover=address)

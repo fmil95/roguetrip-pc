@@ -102,7 +102,7 @@ int rt_fps_limit(void)
 
     if (limit == 0)
     {
-        limit = psx_setting("fps_limit", 20) >= 60 ? 60 : 20;
+        limit = psx_setting("fps_limit", 60) >= 60 ? 60 : 20;
     }
     return limit;
 }
@@ -124,14 +124,14 @@ int rt_minimap_upgraders(void)
 
 int rt_start_car(void)
 {
-    int n = psx_setting("start_car", 0);
+    int n = psx_setting("start_car", 8);
 
     return n >= 0 && n < 17 && n != 11 ? n : 0; /* 11 is not on the disc */
 }
 
 int rt_start_level(void)
 {
-    int n = psx_setting("start_level", 0);
+    int n = psx_setting("start_level", 3);
 
     if (rt_start_car() == 14)
     {

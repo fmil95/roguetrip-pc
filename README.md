@@ -5,7 +5,8 @@ A native Windows build of the PlayStation game (USA, SLUS-00643), made from its
 is compiled for x86 and linked to a new implementation of the PlayStation
 libraries. There is no PS1 CPU, GPU, GTE or memory map underneath.
 
-You need your own disc image (`.cue` with its `.bin`). Nothing from the game is
+You need your own disc image (`.cue` with its `.bin`): put it in the `disk` folder next
+to the launcher, with any names. Nothing from the game is
 included here.
 
 ## Building
@@ -20,8 +21,9 @@ is a submodule in `decomp/`, on its `pc-port` branch, which has the port's chang
     cmake --build build --config Release
 
 This gives `launcher.exe`, `roguetrip.exe` and `psx.dll` in `build/bin/Release`.
-Start the launcher: it asks for the disc image, sets the video options and
-starts the game. It is a 32-bit program because the game keeps pointers in
+Move your disc image to the empty `disk` folder there and start the launcher: it sets
+the video options and starts the game. If there is no image in `disk`, it lets you
+choose one elsewhere (`disc=` in `roguetrip.ini`, a file or a folder). It is a 32-bit program because the game keeps pointers in
 32-bit fields.
 
 There are two builds:
@@ -150,8 +152,8 @@ only when you click it. `roguetrip.ini` and the memory cards stay as they are.
 
 To make a release: change `PORT_VERSION` in `CMakeLists.txt` (the launcher shows it at
 the bottom left), build Release, and publish a GitHub release with that version as its
-tag (`Beta 2` is `beta-2`) and a `.zip` with `launcher.exe`, `roguetrip.exe` and
-`psx.dll`. The launcher takes the newest release, prereleases too, and any tag that is
+tag (`Beta 2` is `beta-2`) and a `.zip` with `launcher.exe`, `roguetrip.exe`,
+`psx.dll` and the empty `disk` folder. The launcher takes the newest release, prereleases too, and any tag that is
 not its own version is an update.
 
 ## How it is made
