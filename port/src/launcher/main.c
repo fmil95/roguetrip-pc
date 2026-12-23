@@ -20,7 +20,7 @@
  *   minimap_upgraders=0 | 1: the places that repair cars and upgrade weapons, on the minimap
  *   money_pickup_fix=0 | 1: the money pickup does not disappear from some sides
  *   animate_stinger=0 | 1: the Stinger pickup turns, as the others do
- *   upgrade_cash_message=0 | 1: "YOU NEED X CASH." when a weapon upgrade costs too much
+ *   upgrade_cash_message=0 | 1: "YOU NEED X CASH" when a weapon upgrade costs too much
  * and those of the controls (controls.c, ../psx/binds.c).
  * Every other line of the file is kept as it is.
  */

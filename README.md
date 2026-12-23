@@ -141,7 +141,7 @@ the money was gone for a moment at each turn.
 do. In the original they stand still.
 
 **Show Cash needed for weapon upgrades** makes the message at the top of the screen
-say "YOU NEED 1000 CASH." (or 2000, for the RLBs) when you try to upgrade a
+say "YOU NEED 1000 CASH" (or 2000, for the RLBs) when you try to upgrade a
 weapon without the money for it. The original says nothing.
 
 ## Updates
