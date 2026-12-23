@@ -30,6 +30,13 @@ void rtTweenStop(void);
 void rtTweenPreview(RenderFrame *f);
 /* what of the step's picture is the HUD's */
 void rtTweenHud(RenderFrame *f, s32 end);
+/* `size` bytes of its primitives, from `prims`, are a name or an arrow over a place in the level, that was
+ * drawn for `scr` on the screen: they are to stay over it. One `label` for each thing */
+#define LABEL_PHOTO         0
+#define LABEL_TOURIST       1
+#define LABEL_TOURIST_ARROW 2
+#define LABELS              3
+void rtTweenLabel(s32 label, s32 view, Vec3 *pos, Vec3 *scr, void *prims, s32 size);
 /* whether its models are left for rtTweenShow */
 s32 rtTweenModels(RenderFrame *f);
 /* shows the pictures between the last step's and this one's, which is `f`, and finishes this one */

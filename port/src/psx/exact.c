@@ -7,7 +7,8 @@
  * packed x, y word is stored, they are remembered for that address and that
  * value, and the polygon decoder (libgpu.c) asks for them by the address of
  * the packet's word. The game's own data is never changed, and a word nobody
- * projected (a sprite, the HUD) simply has none.
+ * projected (a sprite, the HUD) simply has none, but for the names over things
+ * in the level (tween.cpp).
  */
 #include <stddef.h>
 #include <string.h>

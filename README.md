@@ -122,8 +122,12 @@ silent on the PlayStation. It is on the disc, as the last track, but the game ne
 played it.
 
 **Show upgraders in minimap** marks on the radar where cars are repaired (a red cross
-on white) and where weapons are upgraded (a triangle on orange). Those too far away
+on white) and where weapons are upgraded (a rocket). Those too far away
 are at its edge, as the cars are.
+
+**Fix disappearing money pickup** corrects a mistake in the game's own data: one of the
+16 pictures of the turning money could only be seen from one side, so from others
+the money was gone for a moment at each turn.
 
 ## How it is made
 

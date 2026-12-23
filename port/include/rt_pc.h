@@ -89,6 +89,7 @@ typedef struct PsxMove
 } PsxMove;
 __declspec(dllimport) void psx_exact_addtr(float x, float y, float z);
 __declspec(dllimport) void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
+__declspec(dllimport) void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float dx, float dy, float z);
 __declspec(dllimport) void psx_show(void *draw, void *display, unsigned long *ot, int step);
 __declspec(dllimport) void psx_draw_finish(void);
 /* fps_limit= in roguetrip.ini: 20, or 60 with pictures in between */

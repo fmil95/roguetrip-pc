@@ -29,12 +29,36 @@ typedef struct Frame
     double m[3][3], t[3];
 } Frame;
 
-/* a square of 5 by 5 with a sign of three lines on it */
+/* a picture, each row of it a tile for each run of one color */
+#define MARK_TILES 32
 typedef struct Mark
 {
-    TILE back;
-    LINE_F2 line[3];
+    TILE tile[MARK_TILES];
 } Mark;
+
+typedef struct Picture
+{
+    s32 w, h;
+    const char *row[8];
+} Picture;
+
+static const Picture cross = {5, 5, {
+    "WWWWW",
+    "WWRWW",
+    "WRRRW",
+    "WWRWW",
+    "WWWWW",
+}};
+static const Picture rocket = {7, 8, {
+    "...K...",
+    "..KRK..",
+    ".KWWWK.",
+    ".KWBWK.",
+    ".KWWWK.",
+    "KRWWWRK",
+    "KRKOKRK",
+    ".K.Y.K.",
+}};
 
 static Place places[MAX_PLACES];
 static s32 num_places;
@@ -252,13 +276,44 @@ extern "C" void rtUpgradersNewLevel(void)
     looked = 0;
 }
 
-static void lineOn(Mark *m, s32 i, s32 x0, s32 y0, s32 x1, s32 y1, s32 r, s32 g, s32 b)
+/* with its middle at x, y */
+static void drawPicture(const Picture *p, Mark *m, u_long *ot, s32 x, s32 y)
 {
-    LINE_F2 *l = &m->line[i];
+    s32 n = 0;
 
-    setLineF2(l);
-    setRGB0(l, r, g, b);
-    setXY2(l, x0, y0, x1, y1);
+    x -= p->w / 2;
+    y -= p->h / 2;
+    for (s32 j = 0; j < p->h; j++)
+    {
+        const char *row = p->row[j];
+
+        for (s32 i = 0, end; i < p->w; i = end)
+        {
+            TILE *t = &m->tile[n];
+
+            for (end = i + 1; end < p->w && row[end] == row[i]; end++)
+            {
+            }
+            if (row[i] == '.' || n == MARK_TILES)
+            {
+                continue;
+            }
+            setTile(t);
+            setXY0(t, x + i, y + j);
+            setWH(t, end - i, 1);
+            switch (row[i])
+            {
+            case 'W': setRGB0(t, 255, 255, 255); break;
+            case 'R': setRGB0(t, 230, 0, 0); break;
+            case 'B': setRGB0(t, 0, 110, 230); break;
+            case 'O': setRGB0(t, 255, 140, 0); break;
+            case 'Y': setRGB0(t, 255, 230, 0); break;
+            default: setRGB0(t, 0, 0, 0); break;
+            }
+            AddPrim(ot, t);
+            n++;
+        }
+    }
 }
 
 /* The sizes and the turning are func_80108D60's. */
@@ -300,27 +355,11 @@ extern "C" void rtUpgradersDraw(void *hud, u_long *ot, int view, int buf, int y0
         y = y > 20 ? 20 : y < -20 ? -20 : y;
         x += 49;
         y += y0 + 44;
-        setTile(&m->back);
-        setXY0(&m->back, x - 2, y - 2);
-        setWH(&m->back, 5, 5);
-        if (places[i].type == ZONE_REPAIR)
-        { /* a red cross */
-            setRGB0(&m->back, 255, 255, 255);
-            lineOn(m, 0, x - 1, y, x + 1, y, 230, 0, 0);
-            lineOn(m, 1, x, y - 1, x, y + 1, 230, 0, 0);
-            lineOn(m, 2, x, y - 1, x, y + 1, 230, 0, 0);
+        if (places[i].type != ZONE_REPAIR)
+        { /* it is a bit bigger: not over the frame */
+            x = x > 49 + 32 ? 49 + 32 : x;
+            y = y < y0 + 44 - 19 ? y0 + 44 - 19 : y;
         }
-        else
-        { /* a triangle, pointing up */
-            setRGB0(&m->back, 255, 140, 0);
-            lineOn(m, 0, x, y - 1, x, y - 1, 0, 0, 0);
-            lineOn(m, 1, x - 1, y, x + 1, y, 0, 0, 0);
-            lineOn(m, 2, x - 2, y + 1, x + 2, y + 1, 0, 0, 0);
-        }
-        for (s32 k = 0; k < 3; k++)
-        {
-            AddPrim(ot, &m->line[k]);
-        }
-        AddPrim(ot, &m->back); /* added last, drawn first */
+        drawPicture(places[i].type == ZONE_REPAIR ? &cross : &rocket, m, ot, x, y);
     }
 }

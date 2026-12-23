@@ -251,12 +251,19 @@ static int cmd_rect(const uint32_t *w)
     uint32_t op = w[0] >> 24;
     int textured = (op & 0x04) != 0;
     int size = (op >> 3) & 3;
+    PsxExact e;
     GpuVertex c;
     GpuState s = st;
     int k = 0, wd, ht;
 
     memset(&c, 0, sizeof(c));
     set_color(&c, w[k++]);
+    s.exact = psx_exact_load(&w[k], w[k], &e) && psx_exact_draw;
+    if (s.exact)
+    {
+        c.ex = e.x + draw_ofs_x;
+        c.ey = e.y + draw_ofs_y;
+    }
     set_xy(&c, w[k++]);
     if (textured)
     {

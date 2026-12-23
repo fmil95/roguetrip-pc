@@ -455,6 +455,93 @@ static void drawModels(void)
     }
 }
 
+/* ---- names in the level ---- */
+
+static struct Label
+{
+    u32 from, to;  /* its primitives, in the step's picture */
+    Vec3 was, pos; /* the place, a step before and now */
+    double x, y;   /* where that is in the step's picture */
+    u32 step;
+    float dx, dy, z; /* for the picture being made */
+} labels[LABELS];
+
+/* where `p` is on the screen; the depth */
+static double project(const double *p, const double *camera, s16 (*m)[3], s32 view, double *x, double *y)
+{
+    double v[3];
+    s32 cx, cy, h = func_801797B4(view);
+
+    for (s32 i = 0; i < 3; i++)
+    {
+        v[i] = (m[i][0] * (p[0] + camera[0]) + m[i][1] * (p[1] + camera[1]) + m[i][2] * (p[2] + camera[2])) / 4096;
+    }
+    v[2] = v[2] < 1 ? 1 : v[2];
+    viewGetCentre(view, &cx, &cy);
+    *x = v[0] * h / v[2] + cx;
+    *y = v[1] * h / v[2] + cy;
+    return v[2];
+}
+
+void rtTweenLabel(s32 label, s32 view, Vec3 *pos, Vec3 *scr, void *prims_, s32 size)
+{
+    Label *l = &labels[label];
+    View *v = func_801793C0(view);
+    double p[3] = {(double)pos->vx, (double)pos->vy, (double)pos->vz};
+    double c[3] = {(double)v->unk8.vx, (double)v->unk8.vy, (double)v->unk8.vz};
+    double x, y, z = project(p, c, ((MATRIX *)&v->unk14)->m, view, &x, &y);
+
+    if (psx_exact_enabled())
+    { /* it was put at a whole pixel */
+        for (u32 *q = (u32 *)prims_; q < (u32 *)((u8 *)prims_ + size); q += getlen(q) + 1)
+        {
+            psx_shift_prim(q + 1, q + 1, getlen(q), (float)(x - scr->vx), (float)(y - scr->vy), (float)z);
+        }
+    }
+    if (view == 0)
+    {
+        s32 dx = pos->vx - l->pos.vx, dy = pos->vy - l->pos.vy, dz = pos->vz - l->pos.vz;
+
+        /* rtTweenStep comes later, and makes this step `now` */
+        l->was = l->step == now && ABS(dx) < STEP_JUMP && ABS(dy) < STEP_JUMP && ABS(dz) < STEP_JUMP ? l->pos : *pos;
+        l->pos = *pos;
+        l->from = (u32)prims_;
+        l->to = (u32)prims_ + size;
+        l->x = x;
+        l->y = y;
+        l->step = now + 1;
+    }
+}
+
+/* how far they are from the step's in this picture */
+static void moveLabels(s16 (*m)[3])
+{
+    for (s32 i = 0; i < LABELS; i++)
+    {
+        Label *l = &labels[i];
+        double p[3], x, y;
+
+        p[0] = l->was.vx + (l->pos.vx - l->was.vx) * at;
+        p[1] = l->was.vy + (l->pos.vy - l->was.vy) * at;
+        p[2] = l->was.vz + (l->pos.vz - l->was.vz) * at;
+        l->z = (float)project(p, cam, m, 0, &x, &y);
+        l->dx = (float)(x - l->x);
+        l->dy = (float)(y - l->y);
+    }
+}
+
+static Label *labelOf(u32 prim)
+{
+    for (s32 i = 0; i < LABELS; i++)
+    {
+        if (labels[i].step == now && prim >= labels[i].from && prim < labels[i].to)
+        {
+            return &labels[i];
+        }
+    }
+    return 0;
+}
+
 /* ---- the picture ---- */
 
 #define OT_LEN 0x600
@@ -486,6 +573,7 @@ static void copyRest(RenderFrame *from, RenderFrame *to, PsxMove *move)
         {
             u32 a = (u32)p, len = getlen(p);
             s32 level = a >= (u32)from->prims && a < (u32)from->unk8 && !(a >= hud_from && a < hud_to);
+            Label *label = labelOf(a);
 
             if (out + len + 1 > prims + sizeof(pictures[0].prims) / 4)
             {
@@ -501,7 +589,14 @@ static void copyRest(RenderFrame *from, RenderFrame *to, PsxMove *move)
             }
             out[0] = p[0]; /* the length */
             ((P_TAG *)out)->addr = ((P_TAG *)tail)->addr;
-            psx_move_prim(out + 1, p + 1, len, level ? move : 0, dx, dy);
+            if (label != 0)
+            {
+                psx_shift_prim(out + 1, p + 1, len, label->dx, label->dy, label->z);
+            }
+            else
+            {
+                psx_move_prim(out + 1, p + 1, len, level ? move : 0, dx, dy);
+            }
             setaddr(tail, out);
             tail = out;
             out += len + 1;
@@ -588,6 +683,7 @@ static void draw(RenderFrame *f, RenderFrame *env, RenderFrame *out)
     put(cam, &v->unk8);
     func_8016DA7C(out, 0);
     rt_tween = 0;
+    moveLabels(m);
     copyRest(f, out, cameraMove(was, &waspos, m, &move));
     memcpy(vm->m, was, sizeof(was));
     v->unk8 = waspos;

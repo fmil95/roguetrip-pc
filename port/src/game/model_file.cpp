@@ -72,12 +72,55 @@ static void fix_grid(uint32_t *g)
     }
 }
 
+/* The money pickup turns as 16 pictures on a square that always faces the camera, but in the game's
+ * data the first is on one that stands still and has no back: from behind, the money is gone for that
+ * step. Makes it as the others (money_pickup_fix= in roguetrip.ini). `n` is a node of frames. */
+#define MONEY_FRAMES 16
+#define SQUARE_STILL 0x7963 /* the low half of a primitive's first word */
+#define SQUARE_FACES 0x7967
+
+static int fix_money(uint32_t *n)
+{
+    uint32_t **frame = (uint32_t **)&n[8], *first = frame[0], *next = frame[1], uv;
+
+    if ((n[0] >> 24 & 0x7F) != MONEY_FRAMES)
+    {
+        return 0;
+    }
+    for (int i = 0; i < MONEY_FRAMES; i++)
+    {
+        uint32_t *f = frame[i];
+
+        /* each is a model of one primitive, right after it */
+        if (f == NULL || (size_t)((unsigned char *)f - rt_low_ram) >= RT_LOW_RAM_SIZE - 48 || (f[0] & 0xF) != 0 ||
+            f[3] != (uint32_t)&f[5] || (f[5] & 0xFFFF) != (i == 0 ? SQUARE_STILL : SQUARE_FACES) ||
+            (i > 0 && (f[1] != next[1] || f[6] != next[6] || f[7] != next[7])))
+        {
+            return 0;
+        }
+    }
+    first[1] = next[1];
+    first[5] = (first[5] & 0xFFFF0000) | SQUARE_FACES;
+    first[6] = next[6]; /* its middle and size, and not four corners */
+    first[7] = next[7];
+    /* its corners were the other way around: half a turn of the texture (the low half of two words, and all of the third) */
+    uv = first[8] & 0xFFFF;
+    first[8] = (first[8] & 0xFFFF0000) | first[10] >> 16;
+    first[10] = (first[10] & 0xFFFF) | uv << 16;
+    uv = first[9] & 0xFFFF;
+    first[9] = (first[9] & 0xFFFF0000) | (first[10] & 0xFFFF);
+    first[10] = (first[10] & 0xFFFF0000) | uv;
+    return 1;
+}
+
 /* the node kinds are those of the decomp's src/main/model_walk.h */
 extern "C" void rt_model_relocate(void *file)
 {
     uint32_t *f = (uint32_t *)file;
     uint32_t *list;
     unsigned nodes = 0;
+    static uint32_t *frames[256];
+    int frames_count = 0, money = 0;
 
     if (f[0] != FILE_MAGIC)
     {
@@ -124,6 +167,10 @@ extern "C" void rt_model_relocate(void *file)
             case 3: /* frames */
                 fix(&n[7]);
                 fix_nodes(&n[8], count, 1);
+                if (frames_count < 256)
+                {
+                    frames[frames_count++] = n;
+                }
                 break;
             case 4: /* moved */
                 fix_nodes(&n[4], count, 1);
@@ -162,6 +209,13 @@ extern "C" void rt_model_relocate(void *file)
                 psx_log("model file: a node of kind %u\n", (unsigned)(n[0] & 0xF));
         }
     }
-    psx_log("model file: %u nodes, %d grid pointers\n", nodes, grids);
+    if (psx_setting("money_pickup_fix", 1))
+    {
+        for (int i = 0; i < frames_count; i++)
+        {
+            money += fix_money(frames[i]);
+        }
+    }
+    psx_log("model file: %u nodes, %d grid pointers, %d money pickups fixed\n", nodes, grids, money);
     grids = 0;
 }

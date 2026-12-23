@@ -81,6 +81,8 @@ typedef struct PsxMove
 } PsxMove;
 /* Copies a primitive's `len` words, moved (0: not), for a buffer dx, dy away. */
 PSXAPI void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
+/* The same, for a sprite or a polygon (others are only copied), moved by part of a pixel; dst may be src. */
+PSXAPI void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float dx, float dy, float z);
 /* PutDrawEnv, PutDispEnv and DrawOTag, on another thread: until the next call,
  * or DrawOTag, the list must stay as it is. step: it is a step's own picture,
  * and not one in between. */

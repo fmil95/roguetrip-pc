@@ -1203,7 +1203,17 @@ void d3d_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c
 {
     int x0 = x, y0 = y, x1 = x + w - 1, y1 = y + h - 1;
     int pass[2], blend[2], n, i;
+    float fx = (float)x, fy = (float)y;
 
+    if (st->exact)
+    { /* at a whole pixel of ours, for all of the picture's to be as wide */
+        fx = floorf(c->ex * scale + 0.5f) / scale;
+        fy = floorf(c->ey * scale + 0.5f) / scale;
+        x0 = (int)floorf(fx);
+        y0 = (int)floorf(fy);
+        x1 = x0 + w;
+        y1 = y0 + h;
+    }
     if (w <= 0 || h <= 0 || !clip_box(st, &x0, &y0, &x1, &y1))
     {
         return;
@@ -1217,7 +1227,7 @@ void d3d_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c
     n = passes(st, pass, blend);
     for (i = 0; i < n; i++)
     {
-        quad(st, blend[i], pass[i], (float)x, (float)y, (float)(x + w), (float)(y + h), c, c->u, c->v,
+        quad(st, blend[i], pass[i], fx, fy, fx + w, fy + h, c, c->u, c->v,
              (float)(c->u + w), (float)(c->v + h));
     }
     LeaveCriticalSection(&lock);

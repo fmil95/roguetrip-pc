@@ -98,6 +98,7 @@ void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const Ps
         }
         else if (op >= 0x60 && op < 0x80)
         {
+            vertex((uint32_t *)&dst[i + 1], (const uint32_t *)&src[i + 1], NULL);
             i += 2 + ((op & 0x04) != 0) + ((op & 0x18) == 0);
         }
         else if (op == 0x02)
@@ -120,5 +121,33 @@ void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const Ps
             }
             i++;
         }
+    }
+}
+
+void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float dx, float dy, float z)
+{
+    uint32_t op = src[0] >> 24;
+    int sprite = op >= 0x60 && op < 0x80;
+    int n = sprite ? 1 : op >= 0x20 && op < 0x40 ? (op & 0x08 ? 4 : 3) : 0;
+    int step = sprite ? 1 : 1 + ((op & 0x04) != 0) + ((op & 0x10) != 0), k;
+
+    memmove(dst, src, len * 4);
+    for (k = 0; k < n; k++)
+    {
+        int i = 1 + k * step;
+        uint32_t was = src[i];
+        PsxExact e;
+
+        if (!psx_exact_load(&src[i], was, &e))
+        {
+            e.x = (int16_t)was;
+            e.y = (int16_t)(was >> 16);
+        }
+        e.x += dx;
+        e.y += dy;
+        e.z = z;
+        e.ok = 1;
+        dst[i] = e.word = limited(e.x + 0.5f, e.y + 0.5f);
+        psx_exact_store(&dst[i], dst[i], &e);
     }
 }

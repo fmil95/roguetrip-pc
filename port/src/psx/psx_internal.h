@@ -108,7 +108,7 @@ typedef struct
     int tw_mask_x, tw_mask_y, tw_off_x, tw_off_y; /* texture window, in pixels */
     int dither;
     int set_mask, check_mask;
-    int exact; /* polygons: the vertices have their exact position */
+    int exact; /* polygons and rectangles: the vertices have their exact position */
 } GpuState;
 
 /* hardware: try the Direct3D 11 backend, drawing VRAM at `scale` times its
