@@ -58,6 +58,8 @@ int rt_minimap_upgraders(void);
 /* upgrade_cash_message= in roguetrip.ini: says how much is missing at a weapon upgrader. */
 int rt_upgrade_cash_message(void);
 void rtUpgradersNewLevel(void);
+/* The arches of the places for repairs and upgrades (arches.cpp): the least places of its polygons, or 0 */
+const int *rtArch(const void *model, int shift);
 /* The Stinger pickup turns (stinger.cpp): a step of the game, that took `ticks` */
 void rtStingerStep(int ticks);
 /* Hud is main.h's */

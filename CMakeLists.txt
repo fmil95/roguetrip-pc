@@ -113,7 +113,8 @@ add_custom_command(
 add_custom_target(overlay_names DEPENDS ${GEN}/overlay.stamp)
 
 # the game's code
-add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp)
+add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp
+    ${PORT}/src/game/arches.cpp)
 add_dependencies(game overlay_names)
 target_include_directories(game PRIVATE ${PORT}/include/game ${PORT}/include ${DECOMP}/include ${DECOMP}/src/main)
 target_compile_definitions(game PRIVATE PLATFORM_PC NON_MATCHING main=game_main)
