@@ -160,6 +160,7 @@ static int cmd_polygon(const uint32_t *w)
             v[i].ex = e.x + draw_ofs_x;
             v[i].ey = e.y + draw_ofs_y;
             v[i].ez = e.z;
+            v[i].es = e.scale > PSX_EXACT_BEHIND ? -(float)(1 << (e.scale - PSX_EXACT_BEHIND - 1)) : e.scale > 0 ? (float)(1 << (e.scale - 1)) : 0;
             exact++;
         }
         k++;

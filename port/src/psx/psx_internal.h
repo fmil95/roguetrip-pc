@@ -93,6 +93,7 @@ typedef struct
     uint8_t r, g, b;
     uint8_t u, v;
     float ex, ey, ez; /* exact position and depth, when GpuState.exact */
+    float es;         /* what of the depth is a unit of the level's, 0: nothing hides it, or negative: whatever is nearer does */
 } GpuVertex;
 
 typedef struct

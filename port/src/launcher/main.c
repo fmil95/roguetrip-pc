@@ -19,6 +19,7 @@
  *   minimap_upgraders=0 | 1: the places that repair cars and upgrade weapons, on the minimap
  *   money_pickup_fix=0 | 1: the money pickup does not disappear from some sides
  *   animate_stinger=0 | 1: the Stinger pickup turns, as the others do
+ *   upgrade_cash_message=0 | 1: "YOU NEED X CASH." when a weapon upgrade costs too much
  * and those of the controls (controls.c, ../psx/binds.c).
  * Every other line of the file is kept as it is.
  */
@@ -60,6 +61,7 @@ enum
     ID_UPGRADERS,
     ID_MONEY,
     ID_STINGER,
+    ID_CASH,
     ID_PLAY
 };
 
@@ -110,7 +112,7 @@ static char exe_dir[MAX_PATH];
 
 static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
-static HWND skip_box, level_box, car_box, credits_check, upgraders_check, money_check, stinger_check;
+static HWND skip_box, level_box, car_box, credits_check, upgraders_check, money_check, stinger_check, cash_check;
 static int starting; /* the game was started and its window is not there yet */
 static HWND scaling_box, filter_box, antialias_box;
 static HFONT ui_font;
@@ -238,7 +240,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "start_level=", 12) == 0 ||
                 strncmp(line, "start_car=", 10) == 0 || strncmp(line, "credits_music=", 14) == 0 ||
                 strncmp(line, "fps_limit=", 10) == 0 || strncmp(line, "money_pickup_fix=", 17) == 0 ||
-                strncmp(line, "animate_stinger=", 16) == 0)
+                strncmp(line, "animate_stinger=", 16) == 0 || strncmp(line, "upgrade_cash_message=", 21) == 0)
             {
                 continue;
             }
@@ -275,6 +277,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     fprintf(f, "start_level=%s\nstart_car=%s\ncredits_music=%d\nminimap_upgraders=%d\n", picked(level_box, level_keys), picked(car_box, car_keys),
             checked(credits_check), checked(upgraders_check));
     fprintf(f, "money_pickup_fix=%d\nanimate_stinger=%d\n", checked(money_check), checked(stinger_check));
+    fprintf(f, "upgrade_cash_message=%d\n", checked(cash_check));
     fclose(f);
     return 1;
 }
@@ -424,6 +427,8 @@ static void fill_controls(void)
     SendMessageA(money_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* and this */
     ini_get("animate_stinger", value, sizeof(value));
     SendMessageA(stinger_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* and this */
+    ini_get("upgrade_cash_message", value, sizeof(value));
+    SendMessageA(cash_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* and this */
     update_enabled();
 }
 
@@ -640,7 +645,7 @@ static void create_controls(HWND hwnd)
     vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
     dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_DITHER);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, 352, 248, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, 352, 272, 0);
     add(hwnd, "STATIC", "Controls", SS_LEFT, lx, 390, 90, 20, 0);
     add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 134, 25, ID_KEYS);
     add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 140, 385, 80, 25, ID_JOYSTICK);
@@ -654,8 +659,9 @@ static void create_controls(HWND hwnd)
     upgraders_check = add(hwnd, "BUTTON", "Show upgraders in minimap", BS_AUTOCHECKBOX | WS_TABSTOP, 176, 524, 180, 20, ID_UPGRADERS);
     money_check = add(hwnd, "BUTTON", "Fix disappearing money pickup", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 548, 220, 20, ID_MONEY);
     stinger_check = add(hwnd, "BUTTON", "Animate Stinger pickup", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 572, 220, 20, ID_STINGER);
+    cash_check = add(hwnd, "BUTTON", "Show cash needed for weapon upgrades", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 596, 260, 20, ID_CASH);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 622, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 646, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -753,7 +759,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(664));
+    SetRect(&rc, 0, 0, scale(376), scale(688));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);

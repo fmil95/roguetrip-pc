@@ -54,6 +54,9 @@ int rt_start_car(void);
 int rt_credits_music(void);
 /* minimap_upgraders= in roguetrip.ini: the places for repairs and weapon upgrades, on the radar (upgraders.cpp). */
 int rt_minimap_upgraders(void);
+
+/* upgrade_cash_message= in roguetrip.ini: says how much is missing at a weapon upgrader. */
+int rt_upgrade_cash_message(void);
 void rtUpgradersNewLevel(void);
 /* The Stinger pickup turns (stinger.cpp): a step of the game, that took `ticks` */
 void rtStingerStep(int ticks);
@@ -82,6 +85,10 @@ __declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 __declspec(dllimport) int psx_exact_has(const void *p);
 __declspec(dllimport) int psx_exact_enabled(void);
+__declspec(dllimport) float psx_exact_depth(const void *p);
+__declspec(dllimport) void psx_exact_scale(int scale);
+#define PSX_EXACT_BEHIND 32
+#define PSX_EXACT_WORLD 4
 __declspec(dllimport) void psx_exact_ldtr(const void *m, const void *v);
 /* Pictures between the game's steps (psxpc.h, rt_tween.h) */
 typedef struct PsxMove

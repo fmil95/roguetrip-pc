@@ -112,6 +112,11 @@ int rt_credits_music(void)
     return psx_setting("credits_music", 1) != 0;
 }
 
+int rt_upgrade_cash_message(void)
+{
+    return psx_setting("upgrade_cash_message", 1) != 0;
+}
+
 int rt_minimap_upgraders(void)
 {
     return psx_setting("minimap_upgraders", 1) != 0;

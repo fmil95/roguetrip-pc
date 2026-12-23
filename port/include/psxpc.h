@@ -53,8 +53,13 @@ typedef struct PsxExact
 {
     float x, y, z; /* screen position as the GTE has it, and depth: negative behind the camera, never 0 */
     unsigned int word;
+    int scale; /* of the depth: 1 + the shift that makes it the level's, or 0 for what has a place of its own */
     int ok;
 } PsxExact;
+/* The scale (PsxExact) of what is projected from now on. */
+PSXAPI void psx_exact_scale(int scale);
+#define PSX_EXACT_BEHIND 32 /* added for what whatever is nearer hides, even if only by a little */
+#define PSX_EXACT_WORLD 4 /* of what is no model: the level's own units, 8 for one of depth */
 /* A projected word was stored at p, or read from it. */
 PSXAPI void psx_exact_store(const void *p, unsigned int word, const PsxExact *e);
 PSXAPI int psx_exact_load(const void *p, unsigned int word, PsxExact *e);
@@ -67,6 +72,8 @@ PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 /* The translation just loaded is matrix m * vector v / 4096: keeps what the
  * division dropped, up to a unit, which would open cracks between models. */
 PSXAPI void psx_exact_ldtr(const void *m, const void *v);
+/* The depth of the one at p, which a register of the GTE cannot hold past 65535; 0 without one. */
+PSXAPI float psx_exact_depth(const void *p);
 /* Whether the word at p has an exact position. */
 PSXAPI int psx_exact_has(const void *p);
 /* For the pictures between two of the game's steps (tween.cpp). To the

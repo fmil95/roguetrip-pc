@@ -19,7 +19,7 @@ int psx_exact_on, psx_exact_draw, psx_fps60;
 
 typedef struct
 {
-    uint32_t tag; /* what is not in the slot's own number of the address, and the frame */
+    uint32_t tag; /* what is not in the slot's own number of the address, the scale and the frame */
     uint32_t word;
     float x, y, z;
 } Slot;
@@ -30,7 +30,8 @@ typedef struct
 static Slot slots[SLOTS];
 static uint32_t frame = 2;
 #define ADDR_TAG(p) ((uint32_t)(size_t)(p) >> 23) /* what the slot does not say: 9 bits */
-#define TAG(p, f)   (ADDR_TAG(p) | (f) << 9)
+#define SCALE_BITS  (63 << 9) /* up to PSX_EXACT_BEHIND + 16 */
+#define TAG(p, f)   (ADDR_TAG(p) | (f) << 15)
 
 static Slot *slot(const void *p)
 {
@@ -54,7 +55,7 @@ void psx_exact_store(const void *p, uint32_t word, const PsxExact *e)
     s = slot(p);
     if (e->ok && e->word == word)
     {
-        s->tag = TAG(p, frame);
+        s->tag = TAG(p, frame) | (uint32_t)e->scale << 9;
         s->word = word;
         s->x = e->x;
         s->y = e->y;
@@ -69,6 +70,7 @@ void psx_exact_store(const void *p, uint32_t word, const PsxExact *e)
 int psx_exact_load(const void *p, uint32_t word, PsxExact *e)
 {
     const Slot *s;
+    uint32_t tag;
 
     e->ok = 0;
     if (!psx_exact_on)
@@ -76,12 +78,14 @@ int psx_exact_load(const void *p, uint32_t word, PsxExact *e)
         return 0;
     }
     s = slot(p);
-    if (s->word == word && (s->tag == TAG(p, frame) || s->tag == TAG(p, frame - 1)))
+    tag = s->tag & ~SCALE_BITS;
+    if (s->word == word && (tag == TAG(p, frame) || tag == TAG(p, frame - 1)))
     {
         e->x = s->x;
         e->y = s->y;
         e->z = s->z;
         e->word = word;
+        e->scale = (int)(s->tag >> 9 & 63);
         e->ok = 1;
     }
     return e->ok;
@@ -115,6 +119,13 @@ int psx_exact_has(const void *p)
     PsxExact e;
 
     return psx_exact_draw && psx_exact_load(p, *(const uint32_t *)p, &e);
+}
+
+float psx_exact_depth(const void *p)
+{
+    PsxExact e;
+
+    return psx_exact_draw && psx_exact_load(p, *(const uint32_t *)p, &e) ? e.z : 0;
 }
 
 /* The game moved a vertex held in a register by whole pixels. */

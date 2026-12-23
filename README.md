@@ -97,6 +97,10 @@ PS1's wobble and bent textures, and in full detail at any distance: the original
 shows simpler models and ground far away, or leaves them out until they are near.
 It also closes the cracks the original shows between pieces of the ground.
 
+What is behind a wall or a hill is hidden by it, where the original could draw it on
+top, and rooms can be seen into from the outside: the original only showed what is in
+them from the moment you were in.
+
 ## FPS Limit
 
 The game runs at 20 frames a second. With **60 FPS** it still does, so that nothing
@@ -131,6 +135,10 @@ the money was gone for a moment at each turn.
 
 **Animate Stinger pickup** makes the Stinger's three darts turn, as the other pickups
 do. In the original they stand still.
+
+**Show cash needed for weapon upgrades** makes the message at the top of the screen
+say "YOU NEED 1000 CASH." (or 2000, for the RLBs) when you try to upgrade a
+weapon without the money for it. The original says nothing.
 
 ## How it is made
 

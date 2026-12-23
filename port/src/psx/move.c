@@ -146,6 +146,7 @@ void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float d
         e.x += dx;
         e.y += dy;
         e.z = z;
+        e.scale = 0; /* it shows through anything */
         e.ok = 1;
         dst[i] = e.word = limited(e.x + 0.5f, e.y + 0.5f);
         psx_exact_store(&dst[i], dst[i], &e);

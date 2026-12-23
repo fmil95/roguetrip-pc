@@ -26,6 +26,13 @@
  * CLUT lookup, staying inside the primitive's own texels. Both take samples
  * where they really are, without the half-sample shift.
  *
+ * With exact positions each vertex has its depth too. The game draws a polygon
+ * after those whose farthest corner is farther, so a hill can come over what is in
+ * front of it. Before a batch is drawn, the depth of its nearest solid surface goes to
+ * a target of its own at each sample; then what is clearly behind that is left out. What is
+ * about as near is drawn as the game orders it: roads, signs and shadows lie
+ * on other polygons.
+ *
  * Uploads go through a native R16_UINT texture, readbacks (StoreImage, frame
  * dumps) through a native R16_UINT target. Every entry point takes `lock`:
  * the game thread draws while the window thread presents.
@@ -54,9 +61,15 @@ static const char shader_src[] =
     "    int4 g_rect;  /* pass parameter */\n"
     "    float4 g_vp;  /* present: viewport x, y, w, h */\n"
     "    float4 g_col; /* fill colour */\n"
+    "    int4 g_dep;   /* place of the depths in VRAM, x and y; are there any? */\n"
     "};\n"
     "Texture2D<float4> g_vram : register(t0);\n"
     "Texture2D<uint> g_upload : register(t1);\n"
+    "#if SAMPLES > 1\n"
+    "Texture2DMS<float, SAMPLES> g_depth : register(t2);\n"
+    "#else\n"
+    "Texture2D<float> g_depth : register(t2);\n"
+    "#endif\n"
     "\n"
     "/* A stored n/31 is off by up to 0.06 of a step after 8 bits; the average\n"
     " * blend leaves halves, which the PS1 rounds down. */\n"
@@ -89,6 +102,7 @@ static const char shader_src[] =
     "    uint clut : TEXCOORD2;\n"
     "    uint twin : TEXCOORD3;\n"
     "    uint4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
+    "    float unit : TEXCOORD5; /* of the depth; 0: nothing hides it, negative: whatever is nearer does */\n"
     "};\n"
     "struct VO\n"
     "{\n"
@@ -99,6 +113,7 @@ static const char shader_src[] =
     "    nointerpolation uint clut : TEXCOORD2;\n"
     "    nointerpolation uint twin : TEXCOORD3;\n"
     "    nointerpolation uint4 lim : TEXCOORD4;\n"
+    "    float depth : TEXCOORD5; /* negative as the unit */\n"
     "};\n"
     "\n"
     "VO vs_prim(VI i)\n"
@@ -115,6 +130,18 @@ static const char shader_src[] =
     "    o.clut = i.clut;\n"
     "    o.twin = i.twin;\n"
     "    o.lim = i.lim;\n"
+    "    o.depth = i.unit != 0.0 ? i.pos.z / i.unit : 0.0;\n"
+    "    return o;\n"
+    "}\n"
+    "/* The solid ones with a depth, for the target of those: it keeps 1 / depth. */\n"
+    "VO vs_depth(VI i)\n"
+    "{\n"
+    "    VO o = vs_prim(i);\n"
+    "    o.pos.z = abs(i.unit);\n"
+    "    if (i.unit == 0.0 || ((i.tex >> 22) & 4u) != 0u)\n"
+    "    {\n"
+    "        o.pos = float4(0.0, 0.0, -1.0, 1.0);\n"
+    "    }\n"
     "    return o;\n"
     "}\n"
     "\n"
@@ -159,7 +186,29 @@ static const char shader_src[] =
     "    return float3(float(t & 31u), float((t >> 5) & 31u), float((t >> 10) & 31u));\n"
     "}\n"
     "\n"
-    "PO ps_prim(VO i)\n"
+    "/* Whether something is clearly nearer, all over the pixel. */\n"
+    "bool hidden(VO i)\n"
+    "{\n"
+    "    int2 p = int2(i.pos.xy) - g_dep.xy;\n"
+    "#if SAMPLES > 1\n"
+    "    float d = 1.0;\n"
+    "    [unroll] for (int k = 0; k < SAMPLES; k++)\n"
+    "    {\n"
+    "        d = min(d, g_depth.Load(p, k));\n"
+    "    }\n"
+    "#else\n"
+    "    float d = g_depth.Load(int3(p, 0));\n"
+    "    d = min(d, min(g_depth.Load(int3(p.x - 1, p.y, 0)), g_depth.Load(int3(p.x + 1, p.y, 0))));\n"
+    "    d = min(d, min(g_depth.Load(int3(p.x, p.y - 1, 0)), g_depth.Load(int3(p.x, p.y + 1, 0))));\n"
+    "#endif\n"
+    "    if (i.depth < 0.0)\n"
+    "    {\n"
+    "        return -i.depth * d * 0.998 > 1.0 + d;\n"
+    "    }\n"
+    "    return i.depth * d * NEAR_ENOUGH > 1.0 + NEAR_UNITS * d;\n"
+    "}\n"
+    "\n"
+    "PO prim(VO i)\n"
     "{\n"
     "    uint fl = i.tex >> 22;\n"
     "    int2 np = int2(i.pos.xy) / g_misc.x;\n"
@@ -270,6 +319,18 @@ static const char shader_src[] =
     "    }\n"
     "    return o;\n"
     "}\n"
+    "PO ps_prim(VO i)\n"
+    "{\n"
+    "    if (g_dep.z != 0 && i.depth != 0.0 && hidden(i))\n"
+    "    {\n"
+    "        discard;\n"
+    "    }\n"
+    "    return prim(i);\n"
+    "}\n"
+    "void ps_depth(VO i)\n"
+    "{\n"
+    "    prim(i); /* for the texels that are not drawn */\n"
+    "}\n"
     "\n"
     "float4 ps_upload(float4 p : SV_Position) : SV_Target\n"
     "{\n"
@@ -343,6 +404,7 @@ typedef struct
     uint32_t clut; /* x | y << 10 */
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
     uint16_t lim[4]; /* first and last texel used: u, v, u, v */
+    float unit;      /* GpuVertex.es */
 } Vtx;
 
 /* flags in Vtx.tex, the shader's `fl` */
@@ -377,6 +439,7 @@ typedef struct
     int rect[4];
     float vp[4];
     float col[4];
+    int dep[4];
 } Consts;
 
 #define MAX_VERTS (3 * 65536)
@@ -396,6 +459,16 @@ static ID3D11VertexShader *vs_prim, *vs_full;
 static ID3D11PixelShader *ps_prim, *ps_upload, *ps_move, *ps_fill, *ps_encode, *ps_present;
 static ID3D11BlendState *blend_states[BLEND_COUNT];
 static ID3D11RasterizerState *raster;
+static ID3D11Texture2D *depth_tex; /* the nearest depths of a part of VRAM: where a picture is drawn */
+static ID3D11DepthStencilView *depth_dsv;
+static ID3D11ShaderResourceView *depth_srv;
+static ID3D11VertexShader *vs_depth;
+static ID3D11PixelShader *ps_depth;
+static ID3D11DepthStencilState *depth_state;
+static int depth_w, depth_h; /* its size; -1: it cannot be made */
+static D3D11_RECT depth_at;
+static int depth_old = 1;    /* another picture's */
+static int depths;           /* vertices with a depth in the batch */
 static IDXGISwapChain1 *swap;
 static HANDLE swap_room; /* set for each picture that there is room for in the queue to the screen; or NULL */
 static HWND swap_hwnd;
@@ -414,12 +487,15 @@ static uint16_t readback_buf[1024 * VRAM_MAX_H];
 static ID3DBlob *compile(const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *err = NULL;
-    char lines[16], mask[16];
-    const D3D_SHADER_MACRO defs[] = {{"VRAM_H", lines}, {"VRAM_YMASK", mask}, {NULL, NULL}};
+    char lines[16], mask[16], count[16];
+    /* how far behind counts as clearly: a 30th more, and 8 units */
+    const D3D_SHADER_MACRO defs[] = {{"VRAM_H", lines}, {"VRAM_YMASK", mask}, {"SAMPLES", count},
+                                     {"NEAR_ENOUGH", "(30.0 / 31.0)"}, {"NEAR_UNITS", "8.0"}, {NULL, NULL}};
     HRESULT hr;
 
     snprintf(lines, sizeof(lines), "%d", psx_vram_h);
     snprintf(mask, sizeof(mask), "%d", psx_vram_ymask);
+    snprintf(count, sizeof(count), "%d", samples > 1 ? samples : 1);
     hr = D3DCompile(shader_src, sizeof(shader_src) - 1, "render_d3d11", defs, NULL, entry, target,
                     D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &err);
     if (FAILED(hr))
@@ -506,6 +582,7 @@ static int create_objects(void)
         {"TEXCOORD", 2, DXGI_FORMAT_R32_UINT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 3, DXGI_FORMAT_R32_UINT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_UINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 5, DXGI_FORMAT_R32_FLOAT, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     static const float zero[4] = {0, 0, 0, 0};
     D3D11_BUFFER_DESC bd;
@@ -609,6 +686,25 @@ static int create_objects(void)
     if (FAILED(ID3D11Device_CreateRasterizerState(dev, &rd, &raster)))
     {
         return 0;
+    }
+
+    /* without these there are just no depths */
+    code = compile("vs_depth", "vs_4_0");
+    if (code != NULL)
+    {
+        D3D11_DEPTH_STENCIL_DESC dd;
+
+        memset(&dd, 0, sizeof(dd));
+        dd.DepthEnable = TRUE;
+        dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        dd.DepthFunc = D3D11_COMPARISON_GREATER;
+        ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(code), ID3D10Blob_GetBufferSize(code), NULL, &vs_depth);
+        ID3D11Device_CreateDepthStencilState(dev, &dd, &depth_state);
+        ID3D10Blob_Release(code);
+    }
+    if (!make_ps("ps_depth", &ps_depth) || vs_depth == NULL || depth_state == NULL)
+    {
+        depth_w = -1;
     }
 
     ID3D11DeviceContext_ClearRenderTargetView(ctx, vram_rtv, zero);
@@ -715,23 +811,133 @@ static D3D11_RECT vram_rect(int x, int y, int w, int h)
     return r;
 }
 
+static void draw_ranges(int blend)
+{
+    int i;
+
+    for (i = 0; i < nranges; i++)
+    {
+        D3D11_RECT sc = ranges[i].scissor;
+
+        if (blend)
+        {
+            ID3D11DeviceContext_OMSetBlendState(ctx, blend_states[ranges[i].blend], NULL, 0xFFFFFFFF);
+        }
+        else
+        {
+            sc.left -= depth_at.left;
+            sc.right -= depth_at.left;
+            sc.top -= depth_at.top;
+            sc.bottom -= depth_at.top;
+        }
+        ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &sc);
+        ID3D11DeviceContext_Draw(ctx, ranges[i].count, ranges[i].start);
+    }
+}
+
+static int make_depth(int w, int h)
+{
+    D3D11_DEPTH_STENCIL_VIEW_DESC dd;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd;
+
+    if (depth_tex != NULL)
+    {
+        ID3D11ShaderResourceView_Release(depth_srv);
+        ID3D11DepthStencilView_Release(depth_dsv);
+        ID3D11Texture2D_Release(depth_tex);
+        depth_srv = NULL;
+        depth_dsv = NULL;
+        depth_tex = NULL;
+    }
+    memset(&dd, 0, sizeof(dd));
+    dd.Format = DXGI_FORMAT_D32_FLOAT;
+    dd.ViewDimension = samples > 1 ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D;
+    memset(&sd, 0, sizeof(sd));
+    sd.Format = DXGI_FORMAT_R32_FLOAT;
+    sd.ViewDimension = samples > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = samples > 1 ? 0 : 1;
+    depth_w = w;
+    depth_h = h;
+    if (!make_texture(w, h, samples > 1 ? samples : 1, DXGI_FORMAT_R32_TYPELESS,
+                      D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, D3D11_USAGE_DEFAULT, 0, &depth_tex) ||
+        FAILED(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)depth_tex, &dd, &depth_dsv)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)depth_tex, &sd, &depth_srv)))
+    {
+        psx_log("d3d11: no depths for the picture (%dx%d)\n", w, h);
+        depth_w = -1;
+        return 0;
+    }
+    return 1;
+}
+
+/* The nearest depths of the batch, which is in vb, into the target for them. Returns whether there are any. */
+static int draw_depths(void)
+{
+    ID3D11ShaderResourceView *none = NULL;
+    D3D11_RECT at;
+    D3D11_VIEWPORT vp;
+    int i;
+
+    if (depths == 0 || depth_w < 0)
+    {
+        return 0;
+    }
+    at = ranges[0].scissor;
+    for (i = 1; i < nranges; i++)
+    {
+        const D3D11_RECT *r = &ranges[i].scissor;
+
+        at.left = r->left < at.left ? r->left : at.left;
+        at.top = r->top < at.top ? r->top : at.top;
+        at.right = r->right > at.right ? r->right : at.right;
+        at.bottom = r->bottom > at.bottom ? r->bottom : at.bottom;
+    }
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &none);
+    if (depth_old || at.left < depth_at.left || at.top < depth_at.top || at.right > depth_at.right || at.bottom > depth_at.bottom)
+    {
+        int w = at.right - at.left, h = at.bottom - at.top;
+
+        if ((w > depth_w || h > depth_h) && !make_depth(w > depth_w ? w : depth_w, h > depth_h ? h : depth_h))
+        {
+            return 0;
+        }
+        depth_at = at;
+        depth_old = 0;
+        ID3D11DeviceContext_ClearDepthStencilView(ctx, depth_dsv, D3D11_CLEAR_DEPTH, 0, 0);
+    }
+    /* VRAM's own pixels and samples, moved: the same ones are covered */
+    vp.TopLeftX = (float)-depth_at.left;
+    vp.TopLeftY = (float)-depth_at.top;
+    vp.Width = (float)vram_w;
+    vp.Height = (float)vram_h;
+    vp.MinDepth = 0;
+    vp.MaxDepth = 1;
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, NULL, depth_dsv);
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, depth_state, 0);
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_VSSetShader(ctx, vs_depth, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, ps_depth, NULL, 0);
+    draw_ranges(0);
+    return 1;
+}
+
 /* Draws the batched primitives. */
 static void flush(void)
 {
     D3D11_MAPPED_SUBRESOURCE m;
     UINT stride = sizeof(Vtx), offset = 0;
     Consts c;
-    int i;
+    int hides;
 
     batch++;
     if (nverts == 0)
     {
-        nranges = 0;
+        depths = nranges = 0;
         return;
     }
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
     {
-        nverts = nranges = 0;
+        depths = nverts = nranges = 0;
         return;
     }
     memcpy(m.pData, verts, nverts * sizeof(Vtx));
@@ -743,15 +949,21 @@ static void flush(void)
     ID3D11DeviceContext_IASetInputLayout(ctx, layout);
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &offset);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    hides = draw_depths();
+    if (hides)
+    {
+        c.dep[0] = depth_at.left;
+        c.dep[1] = depth_at.top;
+        c.dep[2] = 1;
+        set_consts(&c);
+        bind_target(vram_rtv, read_srv, NULL, vram_w, vram_h);
+        ID3D11DeviceContext_OMSetDepthStencilState(ctx, NULL, 0);
+        ID3D11DeviceContext_PSSetShaderResources(ctx, 2, 1, &depth_srv);
+    }
     ID3D11DeviceContext_VSSetShader(ctx, vs_prim, NULL, 0);
     ID3D11DeviceContext_PSSetShader(ctx, ps_prim, NULL, 0);
-    for (i = 0; i < nranges; i++)
-    {
-        ID3D11DeviceContext_OMSetBlendState(ctx, blend_states[ranges[i].blend], NULL, 0xFFFFFFFF);
-        ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &ranges[i].scissor);
-        ID3D11DeviceContext_Draw(ctx, ranges[i].count, ranges[i].start);
-    }
-    nverts = nranges = 0;
+    draw_ranges(1);
+    depths = nverts = nranges = 0;
 }
 
 /* ---- the VRAM copy ----------------------------------------------------------------- */
@@ -843,6 +1055,7 @@ static void need_texels(const GpuState *st, int u0, int u1, int v0, int v1)
 /* The game thread has the lock for a whole list of primitives: taking it for
  * each triangle took longer than some of them. */
 static int drawing;
+static unsigned list_no = 1; /* counts the lists */
 
 void d3d_list(int on)
 {
@@ -850,6 +1063,9 @@ void d3d_list(int on)
     {
         EnterCriticalSection(&lock);
         drawing = 1;
+        flush();
+        depth_old = 1;
+        list_no++;
     }
     else
     {
@@ -948,6 +1164,7 @@ static void put(Vtx *o, const uint32_t w[3], float x, float y, const GpuVertex *
     o->tex = w[0];
     o->clut = w[1];
     o->twin = w[2];
+    o->unit = 0;
 }
 
 /* The texels a primitive may use, for filtering: from..to in both directions. A
@@ -1036,67 +1253,127 @@ static void grow(Vtx *o)
 }
 
 /* Some models have a see-through layer right on top of a solid one (the foam of So Cal's
- * wave). A solid triangle of those must keep its size: grown over its neighbor, it would
- * wipe out a strip of the layer that is there already, a dark line. So the grown triangles
- * not sent off yet are remembered by their corners, for the layer to find its own. */
-#define GROWN 32768 /* a power of 2 */
+ * wave). A solid triangle there, or one next to it, must keep its size: grown over its
+ * neighbor it would wipe out a strip of the layer that is there already, a dark line, or get
+ * a strip of the layer that comes later as well, a bright one. So the grown triangles not
+ * sent off yet are remembered by their corners, for a layer to give them their size back, and
+ * so are the layer's corners, for the solid ones that come after it. */
+#define CORNERS 65536 /* a power of 2 */
 static struct
 {
     uint64_t key;
-    unsigned batch;
-    int at; /* in verts */
-    float x[3], y[3];
-} grown[GROWN];
-
-/* the same for the corners in any order */
-static uint64_t corners_key(const Vtx *o)
+    unsigned batch, list; /* when `first` and `layer` are of now */
+    int first;            /* grown triangle * 3 + which of its corners, or -1 */
+    int layer;
+} corners[CORNERS];
+static struct
 {
-    uint64_t key = 0;
-    int i;
+    uint64_t key;         /* of all three corners */
+    int at;               /* in verts */
+    float x[3], y[3];
+    int next[3];          /* as `first`, for each corner */
+} grown[MAX_VERTS / 3];
+static int ngrown;
+static unsigned grown_batch;
 
-    for (i = 0; i < 3; i++)
+static uint64_t corner_key(const Vtx *o)
+{
+    uint32_t w[3];
+    uint64_t k;
+
+    memcpy(&w[0], &o->x, 4);
+    memcpy(&w[1], &o->y, 4);
+    memcpy(&w[2], &o->z, 4);
+    k = (w[0] | (uint64_t)w[1] << 32) * 0x9E3779B97F4A7C15u;
+    k = ((k ^ k >> 29) + w[2]) * 0xBF58476D1CE4E5B9u;
+    return k ^ k >> 32;
+}
+
+/* what is known of a corner */
+static int corner(uint64_t key)
+{
+    int n = (int)(key & (CORNERS - 1));
+
+    if (corners[n].key != key)
     {
-        uint32_t w[3];
-        uint64_t k;
-
-        memcpy(&w[0], &o[i].x, 4);
-        memcpy(&w[1], &o[i].y, 4);
-        memcpy(&w[2], &o[i].z, 4);
-        k = (w[0] | (uint64_t)w[1] << 32) * 0x9E3779B97F4A7C15u;
-        k = ((k ^ k >> 29) + w[2]) * 0xBF58476D1CE4E5B9u;
-        key += k ^ k >> 32;
+        corners[n].key = key;
+        corners[n].batch = corners[n].list = 0;
     }
-    return key;
+    if (corners[n].batch != batch)
+    {
+        corners[n].batch = batch;
+        corners[n].first = -1;
+    }
+    if (corners[n].list != list_no)
+    {
+        corners[n].list = list_no;
+        corners[n].layer = 0;
+    }
+    return n;
 }
 
 static void grow_solid(Vtx *o)
 {
-    uint64_t key = corners_key(o);
-    int n = (int)(key & (GROWN - 1)), i;
+    uint64_t k[3];
+    int n[3], i, beside = 0;
 
-    grown[n].key = key;
-    grown[n].batch = batch;
-    grown[n].at = (int)(o - verts);
     for (i = 0; i < 3; i++)
     {
-        grown[n].x[i] = o[i].x;
-        grown[n].y[i] = o[i].y;
+        k[i] = corner_key(&o[i]);
+        n[i] = corner(k[i]);
+        beside |= corners[n[i]].layer;
     }
-    grow(o);
+    if (grown_batch != batch)
+    {
+        grown_batch = batch;
+        ngrown = 0;
+    }
+    grown[ngrown].key = k[0] + k[1] + k[2]; /* the same for the corners in any order */
+    grown[ngrown].at = (int)(o - verts);
+    for (i = 0; i < 3; i++)
+    {
+        grown[ngrown].x[i] = o[i].x;
+        grown[ngrown].y[i] = o[i].y;
+        grown[ngrown].next[i] = corners[n[i]].first;
+        corners[n[i]].first = ngrown * 3 + i;
+    }
+    ngrown++;
+    if (!beside)
+    {
+        grow(o);
+    }
 }
 
-/* A see-through triangle: a solid one just under it gets its own size back. */
+/* A see-through triangle: if it is a layer on a solid one, that and those next to it get
+ * their own size back. */
 static void ungrow_under(const Vtx *o)
 {
-    uint64_t key = corners_key(o);
-    int n = (int)(key & (GROWN - 1)), i;
+    uint64_t k[3], key;
+    int n[3], i, j, g;
 
-    if (grown[n].key == key && grown[n].batch == batch)
+    for (i = 0; i < 3; i++)
     {
-        for (i = 0; i < 3; i++)
+        k[i] = corner_key(&o[i]);
+        n[i] = corner(k[i]);
+    }
+    key = k[0] + k[1] + k[2];
+    for (g = corners[n[0]].first; g >= 0 && grown[g / 3].key != key; g = grown[g / 3].next[g % 3])
+    {
+    }
+    if (g < 0)
+    {
+        return;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        corners[n[i]].layer = 1;
+        for (g = corners[n[i]].first; g >= 0; g = grown[g / 3].next[g % 3])
         {
-            verts[grown[n].at + i].x = grown[n].x[i];
-            verts[grown[n].at + i].y = grown[n].y[i];
+            for (j = 0; j < 3; j++)
+            {
+                verts[grown[g / 3].at + j].x = grown[g / 3].x[j];
+                verts[grown[g / 3].at + j].y = grown[g / 3].y[j];
+            }
         }
     }
 }
@@ -1169,7 +1446,9 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].x = in[k]->ex;
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
+                o[k].unit = in[k]->es;
             }
+            depths += in[0]->es != 0;
             if (st->semi)
             {
                 ungrow_under(o);
@@ -1586,8 +1865,8 @@ static int make_swap(HWND hwnd, int w, int h)
 }
 
 /* ROGUETRIP_HWSHOT=N: the window's picture at vblank N, as hwshot.bmp. N+K:
- * and the K shown after it, as hwshot1.bmp... They are written at the end, as
- * that takes longer than a frame. */
+ * and the K shown after it, as hwshot1.bmp... N+K/E: two in a row every E
+ * vblanks. They are written at the end, as that takes longer than a frame. */
 #define SHOTS 64
 static ID3D11Texture2D *shots[SHOTS];
 
@@ -1638,7 +1917,7 @@ static void write_shot(int n)
 
 static void save_back(void)
 {
-    static int first = -1, more, taken;
+    static int first = -1, more, every, taken;
     ID3D11Texture2D *back = NULL;
     D3D11_TEXTURE2D_DESC d;
     int i;
@@ -1648,11 +1927,12 @@ static void save_back(void)
         first = 0;
         if (getenv("ROGUETRIP_HWSHOT") != NULL)
         {
-            sscanf(getenv("ROGUETRIP_HWSHOT"), "%d+%d", &first, &more);
+            sscanf(getenv("ROGUETRIP_HWSHOT"), "%d+%d/%d", &first, &more, &every);
             more = more >= SHOTS ? SHOTS - 1 : more;
         }
     }
     if (first == 0 || psx_vblank_count < (uint32_t)first ||
+        (every != 0 && taken % 2 == 0 && psx_vblank_count < (uint32_t)(first + taken / 2 * every)) ||
         FAILED(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back)))
     {
         return;

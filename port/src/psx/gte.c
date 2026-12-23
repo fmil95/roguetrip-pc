@@ -38,6 +38,7 @@ typedef struct
     int16_t zsf3, zsf4;
     uint32_t flag;
     PsxExact exact[3]; /* SXY0..2 before rounding (exact.c) */
+    int scale;         /* psx_exact_scale */
     int tr_rest[3];    /* what the translation lost to rounding, in 4096ths (psx_exact_ldtr) */
 } Gte;
 
@@ -278,6 +279,7 @@ static __forceinline void rtp(int i, int sf, int last)
         e->y = (float)(g.ofy / 65536.0 + (double)m2 * k);
         e->z = (float)((double)m3 / 4096.0);
         e->word = sxy_word(2);
+        e->scale = g.scale;
         e->ok = 1;
     }
     if (last)
@@ -897,6 +899,11 @@ void psx_exact_ldtr(const void *m, const void *v)
     }
 }
 
+void psx_exact_scale(int scale)
+{
+    g.scale = scale;
+}
+
 void psx_exact_addtr(float x, float y, float z)
 {
     g.tr_rest[0] += (int)x;
@@ -940,6 +947,7 @@ void psx_exact_middle(const void *a, const void *b)
 void psx_gte_init(void)
 {
     memset(&g, 0, sizeof(g));
+    g.scale = PSX_EXACT_WORLD;
     init_unr();
     g.zsf3 = 0x155;
     g.zsf4 = 0x100;
