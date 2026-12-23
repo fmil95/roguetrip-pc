@@ -78,10 +78,12 @@ And in a level:
 | Space | jump (L1 + R1) |
 | Left Shift | turbo, without pressing the gas twice |
 | Right Shift | energy shield, without its button combination |
-| E | under a weapon upgrader: upgrades the chosen weapon, as the right button does |
+| F | under a weapon upgrader: upgrades the chosen weapon, as the right button does |
 
 While a Prowler flies, W, A, S and D do not steer it; the arrows and a controller do,
-as on the PlayStation (up is down). `mouse_speed=200` in `roguetrip.ini` turns it twice
+as on the PlayStation (up is down). **Invert Prowler controls**, in the Keyboard and
+Mouse window, swaps up and down for the mouse and for the arrows; a controller stays
+as it is. `mouse_speed=200` in `roguetrip.ini` turns it twice
 as fast as the usual 100.
 
 In the main menu, Esc twice closes the game.
@@ -125,20 +127,32 @@ bonus vehicles. Big Daddy exists only in Nuke York, so he starts there.
 silent on the PlayStation. It is on the disc, as the last track, but the game never
 played it.
 
-**Show upgraders in minimap** marks on the radar where cars are repaired (a red cross
+**Show Upgraders in minimap** marks on the radar where cars are repaired (a red cross
 on white) and where weapons are upgraded (a rocket). Those too far away
 are at its edge, as the cars are.
 
-**Fix disappearing money pickup** corrects a mistake in the game's own data: one of the
+**Add missing sprite to Cash pickup** corrects a mistake in the game's own data: one of the
 16 pictures of the turning money could only be seen from one side, so from others
 the money was gone for a moment at each turn.
 
 **Animate Stinger pickup** makes the Stinger's three darts turn, as the other pickups
 do. In the original they stand still.
 
-**Show cash needed for weapon upgrades** makes the message at the top of the screen
+**Show Cash needed for weapon upgrades** makes the message at the top of the screen
 say "YOU NEED 1000 CASH." (or 2000, for the RLBs) when you try to upgrade a
 weapon without the money for it. The original says nothing.
+
+## Updates
+
+**Update** in the launcher looks for a newer release on GitHub and, if you say so,
+downloads it, replaces the program's files and starts the launcher again. It looks
+only when you click it. `roguetrip.ini` and the memory cards stay as they are.
+
+To make a release: change `PORT_VERSION` in `CMakeLists.txt` (the launcher shows it at
+the bottom left), build Release, and publish a GitHub release with that version as its
+tag (`Beta 2` is `beta-2`) and a `.zip` with `launcher.exe`, `roguetrip.exe` and
+`psx.dll`. The launcher takes the newest release, prereleases too, and any tag that is
+not its own version is an update.
 
 ## How it is made
 

@@ -75,6 +75,7 @@ typedef struct Binds
 {
     unsigned short in[2][2][ACTIONS][SLOTS]; /* by device and player */
     int controller[2]; /* each player's, from 1 to 4, or 0 for none */
+    int invert_prowler; /* the keyboard and the mouse fly the Prowler with up and down swapped */
 } Binds;
 
 void binds_default(Binds *b, int device);
@@ -82,7 +83,7 @@ void binds_load(Binds *b, const char *ini_path);
 /* Puts them in roguetrip.ini and keeps its other lines. 0 if it could not. */
 int binds_save(const Binds *b, const char *ini_path);
 const char *binds_action(int action);
-/* What to show for an input: "Left Shift", "Wheel up" */
+/* What to show for an input: "Left Shift", "Wheel Up" */
 void binds_name(int device, int input, char *out, int size);
 
 struct _XINPUT_STATE;

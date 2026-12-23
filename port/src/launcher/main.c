@@ -33,6 +33,7 @@
 
 #include "../psx/binds.h"
 #include "controls.h"
+#include "update.h"
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' "  \
                         "version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' " \
@@ -62,6 +63,7 @@ enum
     ID_MONEY,
     ID_STINGER,
     ID_CASH,
+    ID_UPDATE,
     ID_PLAY
 };
 
@@ -80,15 +82,15 @@ static const char *const skip_keys[] = {"0", "1", "2"};
 static const char *const skip_names[] = {"Don't Skip", "Skip to Menu", "Skip to Game"};
 #define SKIP_TO_GAME 2
 static const char *const level_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"};
-static const char *const level_names[] = {"1. Xlax", "2. Daddywood", "3. The Maul", "4. Area 51", "5. Funtopia (bonus)",
+static const char *const level_names[] = {"1. Xlax", "2. Daddywood", "3. The Maul", "4. Area 51", "5. Funtopia",
                                           "6. Neon Nightmare", "7. Eternal Acres", "8. So Cal", "9. Hellostone",
-                                          "10. Quake A Roni", "11. The Gulch (bonus)", "12. Nuke York"};
+                                          "10. Quake A Roni", "11. The Gulch", "12. Nuke York"};
 #define LEVELS 12
 /* 11, Cycle Babe, has a name in the game but no files on the disc */
 static const char *const car_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12", "13", "14", "15", "16"};
 static const char *const car_names[] = {"Meat Wagon", "Destroying Angel", "Pyro", "Biohazard", "Intruder", "Ozone",
                                         "Bitchin' Wheels", "Rock N' Rule", "Gator Bait", "Sidewinder", "Vermin", "Goliath",
-                                        "Nightshade", "Big Daddy (only in Nuke York)", "Alien Saucer", "Helicopter"};
+                                        "Nightshade", "Big Daddy", "Alien Saucer", "Helicopter"};
 #define CARS 16
 #define BIG_DADDY 13 /* he is part of Nuke York: no other level has his code */
 #define NUKE_YORK 11
@@ -113,7 +115,9 @@ static char exe_dir[MAX_PATH];
 static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
 static HWND skip_box, level_box, car_box, credits_check, upgraders_check, money_check, stinger_check, cash_check;
+static HWND version_text, update_button, play_button;
 static int starting; /* the game was started and its window is not there yet */
+static int updating; /* 1: looking for an update, 2: installing it */
 static HWND scaling_box, filter_box, antialias_box;
 static HFONT ui_font;
 static int dpi = 96;
@@ -480,14 +484,14 @@ static int ask_for_disc(HWND hwnd, char *disc, int size)
     if (disc[0] == 0)
     {
         snprintf(msg, sizeof(msg),
-                 "The game needs an image of your own Rogue Trip (USA) PlayStation disc, as a .bin or .cue file.\n\n"
+                 "The port requires you to provide your own disk image of the NTSC-U version of Rogue Trip.\n\n"
                  "Choose OK to look for it.");
     }
     else
     {
         snprintf(msg, sizeof(msg),
                  "The disc image was not found:\n\n%s\n\n"
-                 "The game needs an image of your own Rogue Trip (USA) PlayStation disc, as a .bin or .cue file.\n\n"
+                 "The port requires you to provide your own disk image of the NTSC-U version of Rogue Trip.\n\n"
                  "Choose OK to look for it.",
                  disc);
     }
@@ -512,13 +516,10 @@ static int ask_for_disc(HWND hwnd, char *disc, int size)
     return 1;
 }
 
-static void play(HWND hwnd)
+/* Writes what the window has to roguetrip.ini. */
+static int save_settings(HWND hwnd, const char *disc)
 {
-    char disc[MAX_PATH];
     char resolution[64];
-    char exe[MAX_PATH];
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
     int d = (int)SendMessageA(display_box, CB_GETCURSEL, 0, 0);
     int m = (int)SendMessageA(resolution_box, CB_GETCURSEL, 0, 0);
     int r = (int)SendMessageA(renderer_box, CB_GETCURSEL, 0, 0);
@@ -545,14 +546,24 @@ static void play(HWND hwnd)
     {
         strcpy(resolution, "960x720@60");
     }
-    ini_get("disc", disc, sizeof(disc));
-    if (!disc_found(disc) && !ask_for_disc(hwnd, disc, sizeof(disc)))
-    {
-        return;
-    }
     if (!ini_save(disc, display_keys[d < 0 ? DEFAULT_DISPLAY : d], resolution, renderer_keys[r < 0 ? 0 : r], scale_keys[s < 0 ? 0 : s]))
     {
         MessageBoxA(hwnd, "Could not write roguetrip.ini.", TITLE, MB_ICONERROR | MB_OK);
+        return 0;
+    }
+    return 1;
+}
+
+static void play(HWND hwnd)
+{
+    char disc[MAX_PATH];
+    char exe[MAX_PATH];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+
+    ini_get("disc", disc, sizeof(disc));
+    if ((!disc_found(disc) && !ask_for_disc(hwnd, disc, sizeof(disc))) || !save_settings(hwnd, disc))
+    {
         return;
     }
     snprintf(exe, sizeof(exe), "%sroguetrip.exe", exe_dir);
@@ -602,6 +613,70 @@ static void play(HWND hwnd)
     DestroyWindow(hwnd);
 }
 
+/* ---- updates ------------------------------------------------------------------- */
+
+static void set_updating(int to)
+{
+    updating = to;
+    EnableWindow(update_button, to == 0);
+    EnableWindow(play_button, to == 0);
+    SetWindowTextA(update_button, to == 0 ? "Update" : to == 1 ? "Checking..." : "0%");
+}
+
+/* How the update goes (update.h). */
+static void on_update(HWND hwnd, int what, int percent)
+{
+    char text[512];
+    char disc[MAX_PATH];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+
+    switch (what)
+    {
+        case UPDATE_CURRENT:
+            MessageBoxA(hwnd, "You are already up to date.", TITLE, MB_ICONINFORMATION | MB_OK);
+            break;
+        case UPDATE_FOUND:
+            snprintf(text, sizeof(text),
+                     "Version %s is available. You have %s.\n\n"
+                     "Download and install it now? The launcher starts again by itself, and your settings and saves stay.",
+                     update_version(), PORT_VERSION);
+            if (MessageBoxA(hwnd, text, TITLE, MB_ICONQUESTION | MB_YESNO) == IDYES)
+            {
+                set_updating(2);
+                update_install(hwnd, exe_dir);
+                return;
+            }
+            break;
+        case UPDATE_PROGRESS:
+            snprintf(text, sizeof(text), "%d%%", percent);
+            SetWindowTextA(update_button, text);
+            return;
+        case UPDATE_DONE:
+            ini_get("disc", disc, sizeof(disc));
+            save_settings(hwnd, disc);
+            snprintf(text, sizeof(text), "%slauncher.exe", exe_dir);
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            if (CreateProcessA(text, NULL, NULL, NULL, FALSE, 0, NULL, exe_dir, &si, &pi))
+            {
+                AllowSetForegroundWindow(pi.dwProcessId);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+            else
+            {
+                MessageBoxA(hwnd, "The update is installed. Start the launcher again.", TITLE, MB_ICONINFORMATION | MB_OK);
+            }
+            DestroyWindow(hwnd);
+            return;
+        case UPDATE_FAILED:
+            MessageBoxA(hwnd, update_error(), TITLE, MB_ICONERROR | MB_OK);
+            break;
+    }
+    set_updating(0);
+}
+
 static HWND add(HWND parent, const char *cls, const char *text, DWORD style, int x, int y, int w, int h, int id)
 {
     HWND c = CreateWindowExA(0, cls, text, WS_CHILD | WS_VISIBLE | style, scale(x), scale(y), scale(w), scale(h),
@@ -610,13 +685,18 @@ static HWND add(HWND parent, const char *cls, const char *text, DWORD style, int
     return c;
 }
 
+#define WIDTH   500
+#define HEIGHT  660
+#define GROUP_W (WIDTH - 24)
+
 static void create_controls(HWND hwnd)
 {
     const DWORD combo = CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP;
-    const int lx = 24, cx = 120, cw = 220, row = 34;
+    const int lx = 24, cx = 120, cw = 356, row = 34;
+    const int col2 = 228; /* the second column of checkboxes */
     int y = 40;
 
-    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 340, 0);
+    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, GROUP_W, 340, 0);
     add(hwnd, "STATIC", "Renderer", SS_LEFT, lx, y + 4, 90, 20, 0);
     renderer_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_RENDERER);
     y += row;
@@ -642,26 +722,28 @@ static void create_controls(HWND hwnd)
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
     y += row;
     stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_STABLE);
-    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
-    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_DITHER);
+    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 190, y + 2, 100, 20, ID_VSYNC);
+    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 356, y + 2, 100, 20, ID_DITHER);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, 352, 272, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, GROUP_W, 246, 0);
     add(hwnd, "STATIC", "Controls", SS_LEFT, lx, 390, 90, 20, 0);
-    add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 134, 25, ID_KEYS);
-    add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 140, 385, 80, 25, ID_JOYSTICK);
+    add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 174, 25, ID_KEYS);
+    add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 182, 385, 174, 25, ID_JOYSTICK);
     add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 424, 90, 20, 0);
     skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 200, ID_SKIP);
     add(hwnd, "STATIC", "Level", SS_LEFT, lx, 458, 90, 20, 0);
     level_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_LEVEL);
     add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 492, 94, 20, 0);
     car_box = add(hwnd, "COMBOBOX", "", combo, cx, 488, cw, 340, ID_CAR);
-    credits_check = add(hwnd, "BUTTON", "Enable Credits music", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 524, 144, 20, ID_CREDITS);
-    upgraders_check = add(hwnd, "BUTTON", "Show upgraders in minimap", BS_AUTOCHECKBOX | WS_TABSTOP, 176, 524, 180, 20, ID_UPGRADERS);
-    money_check = add(hwnd, "BUTTON", "Fix disappearing money pickup", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 548, 220, 20, ID_MONEY);
-    stinger_check = add(hwnd, "BUTTON", "Animate Stinger pickup", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 572, 220, 20, ID_STINGER);
-    cash_check = add(hwnd, "BUTTON", "Show cash needed for weapon upgrades", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 596, 260, 20, ID_CASH);
+    credits_check = add(hwnd, "BUTTON", "Enable Credits music", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 526, 196, 20, ID_CREDITS);
+    money_check = add(hwnd, "BUTTON", "Add missing sprite to Cash pickup", BS_AUTOCHECKBOX | WS_TABSTOP, col2, 526, 250, 20, ID_MONEY);
+    upgraders_check = add(hwnd, "BUTTON", "Show Upgraders in minimap", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 550, 196, 20, ID_UPGRADERS);
+    cash_check = add(hwnd, "BUTTON", "Show Cash needed for weapon upgrades", BS_AUTOCHECKBOX | WS_TABSTOP, col2, 550, 250, 20, ID_CASH);
+    stinger_check = add(hwnd, "BUTTON", "Animate Stinger pickup", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 574, 196, 20, ID_STINGER);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 646, 90, 28, ID_PLAY);
+    version_text = add(hwnd, "STATIC", PORT_VERSION, SS_LEFT | SS_NOPREFIX, 14, 630, 200, 18, 0);
+    update_button = add(hwnd, "BUTTON", "Update", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, 620, 90, 28, ID_UPDATE);
+    play_button = add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 102, 620, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -673,7 +755,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             create_controls(hwnd);
             return 0;
         case WM_CLOSE:
-            if (starting)
+            if (starting || updating == 2)
             {
                 return 0; /* it closes by itself */
             }
@@ -682,6 +764,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (starting)
             {
                 return 0; /* the second click of a double one started a second game */
+            }
+            if (updating && HIWORD(wp) == BN_CLICKED && !(LOWORD(wp) == IDCANCEL && updating == 1))
+            {
+                return 0;
             }
             switch (LOWORD(wp))
             {
@@ -698,6 +784,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 case ID_JOYSTICK:
                     controls_window(hwnd, LOWORD(wp) == ID_KEYS ? DEV_KEYS : DEV_JOY, ini_path, ui_font, dpi);
                     break;
+                case ID_UPDATE:
+                    set_updating(1);
+                    update_check(hwnd);
+                    break;
                 case ID_PLAY:
                 case IDOK:
                     play(hwnd);
@@ -707,8 +797,15 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     break;
             }
             return 0;
+        case WM_UPDATE:
+            on_update(hwnd, (int)wp, (int)lp);
+            return 0;
         case WM_CTLCOLORSTATIC:
             SetBkMode((HDC)wp, TRANSPARENT);
+            if ((HWND)lp == version_text)
+            {
+                SetTextColor((HDC)wp, GetSysColor(COLOR_GRAYTEXT));
+            }
             return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -759,10 +856,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(688));
+    SetRect(&rc, 0, 0, scale(WIDTH), scale(HEIGHT));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);
+    update_clean(exe_dir);
     ShowWindow(hwnd, show);
 
     while (GetMessageA(&msg, NULL, 0, 0) > 0)
@@ -773,5 +871,6 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             DispatchMessageA(&msg);
         }
     }
+    update_clean(exe_dir); /* the launcher before this one may still have been closing */
     return 0;
 }

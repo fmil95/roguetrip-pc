@@ -17,7 +17,8 @@ enum
     ID_SLOT = 1000, /* + player, action, slot */
     ID_CONTROLLER = 2000,
     ID_DEFAULTS = 2010,
-    ID_SWAP
+    ID_SWAP,
+    ID_INVERT
 };
 #define SLOT_ID(p, a, s) (ID_SLOT + ((p) * ACTIONS + (a)) * SLOTS + (s))
 #define SLOT_COUNT       (2 * ACTIONS * SLOTS)
@@ -25,7 +26,7 @@ enum
 
 static struct
 {
-    HWND window, slot[SLOT_COUNT], controller[2];
+    HWND window, slot[SLOT_COUNT], controller[2], invert;
     Binds binds;
     const char *ini;
     HFONT font;
@@ -67,6 +68,10 @@ static void show_all(void)
     {
         SendMessageA(c.controller[i], CB_SETCURSEL, c.binds.controller[i], 0);
     }
+    if (c.invert != NULL)
+    {
+        SendMessageA(c.invert, BM_SETCHECK, c.binds.invert_prowler ? BST_CHECKED : BST_UNCHECKED, 0);
+    }
 }
 
 static void wait_for(int slot)
@@ -84,8 +89,9 @@ static void wait_for(int slot)
     }
 }
 
-/* Gives the waiting box its input, and takes it from any other action. Only
- * Upgrade weapon can share one: it does nothing but under an upgrader. */
+/* Gives the waiting box its input, and takes it from any other action. On a
+ * controller, which has few, Upgrade Weapon can share one: it does nothing but
+ * under an upgrader. */
 static void assign(int input)
 {
     int i, slot = c.waiting, player = slot / (ACTIONS * SLOTS), action = slot / SLOTS % ACTIONS;
@@ -95,7 +101,7 @@ static void assign(int input)
         int p = i / (ACTIONS * SLOTS), a = i / SLOTS % ACTIONS;
 
         if (*bind_of(i) != input || i == slot || (p != player && c.device == DEV_JOY) ||
-            (p == player && a != action && (a == ACT_UPGRADE || action == ACT_UPGRADE)))
+            (c.device == DEV_JOY && a != action && (a == ACT_UPGRADE || action == ACT_UPGRADE)))
         {
             continue;
         }
@@ -305,6 +311,9 @@ static LRESULT CALLBACK controls_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     swap_players();
                     show_all();
                     return 0;
+                case ID_INVERT:
+                    c.binds.invert_prowler = SendMessageA(c.invert, BM_GETCHECK, 0, 0) == BST_CHECKED;
+                    return 0;
                 case IDOK:
                     if (!binds_save(&c.binds, c.ini))
                     {
@@ -337,20 +346,46 @@ static HWND add(const char *cls, const char *text, DWORD style, int x, int y, in
     return r;
 }
 
-#define WIDTH   572
+#define WIDTH   592
 #define SLOT_W  96
-#define ROW     25
-#define PLAYER_X(p) (156 + (p) * 208)
+#define ROW     24
+#define PLAYER_X(p) (168 + (p) * 208)
+#define LABEL_X 24
+#define LABEL_W 140
+
+/* A box with a title around the rows of the actions from `first` to before `end`,
+ * and `extra` more pixels. Returns where those begin. */
+static int add_group(const char *title, int first, int end, int extra, int y)
+{
+    int p, a, s;
+
+    add("BUTTON", title, BS_GROUPBOX, 12, y, WIDTH - 24, 20 + (end - first) * ROW + extra + 6, 0);
+    y += 20;
+    for (a = first; a < end; a++)
+    {
+        add("STATIC", binds_action(a), SS_LEFT, LABEL_X, y + 3, LABEL_W, 18, 0);
+        for (p = 0; p < 2; p++)
+        {
+            for (s = 0; s < SLOTS; s++)
+            {
+                c.slot[SLOT_ID(p, a, s) - ID_SLOT] = add("BUTTON", "", BS_PUSHBUTTON | WS_TABSTOP, PLAYER_X(p) + s * (SLOT_W + 4),
+                                                         y, SLOT_W, ROW - 1, SLOT_ID(p, a, s));
+            }
+        }
+        y += ROW;
+    }
+    return y;
+}
 
 static int add_controls(void)
 {
-    int p, a, s, y = 12;
+    int p, y = 10, extra = c.device == DEV_KEYS ? 26 : 0;
 
-    add("STATIC", c.device == DEV_KEYS ? "Click a box, then press the key or mouse button for it (Esc: no change)."
-                                      : "Click a box, then press the button or move the stick for it (Esc: no change).",
+    add("STATIC", c.device == DEV_KEYS ? "Click a box, then press the desired key or mouse button to bind."
+                                      : "Click a box, then press the desired button or move the stick to bind.",
         SS_LEFT, 16, y, WIDTH - 32, 18, 0);
-    add("STATIC", "Right-click a box to empty it.", SS_LEFT, 16, y + 18, WIDTH - 32, 18, 0);
-    y += 46;
+    add("STATIC", "Right-click a box to empty it, press Escape to unselect it.", SS_LEFT, 16, y + 18, WIDTH - 32, 18, 0);
+    y += 42;
     for (p = 0; p < 2; p++)
     {
         add("STATIC", p == 0 ? "Player 1" : "Player 2", SS_CENTER, PLAYER_X(p), y, SLOT_W * 2 + 4, 18, 0);
@@ -362,39 +397,21 @@ static int add_controls(void)
     }
     if (c.device == DEV_JOY)
     {
-        add("STATIC", "Controller", SS_LEFT, 16, y + 24, 136, 18, 0);
+        add("STATIC", "Controller", SS_LEFT, LABEL_X, y + 24, LABEL_W, 18, 0);
         y += 30;
     }
-    y += 22;
-    for (a = 0; a < ACTIONS; a++)
-    {
-        if (a == ACT_BUTTONS)
-        {
-            y += 8;
-        }
-        add("STATIC", binds_action(a), SS_LEFT, 16, y + 4, 136, 18, 0);
-        for (p = 0; p < 2; p++)
-        {
-            for (s = 0; s < SLOTS; s++)
-            {
-                c.slot[SLOT_ID(p, a, s) - ID_SLOT] = add("BUTTON", "", BS_PUSHBUTTON | WS_TABSTOP, PLAYER_X(p) + s * (SLOT_W + 4),
-                                                         y, SLOT_W, ROW - 2, SLOT_ID(p, a, s));
-            }
-        }
-        y += ROW;
-    }
+    y += 18;
+    y = add_group("Regular Controls", 0, ACT_BUTTONS, 0, y) + 10;
+    y = add_group("Extra Controls", ACT_BUTTONS, ACTIONS, extra, y);
     if (c.device == DEV_KEYS)
     {
-        y += 6;
-        add("STATIC", "The mouse also flies the Prowler, for the player who has mouse buttons here.", SS_LEFT, 16, y,
-            WIDTH - 32, 18, 0);
-        y += 18;
+        c.invert = add("BUTTON", "Invert Prowler controls", BS_AUTOCHECKBOX | WS_TABSTOP, LABEL_X, y + 4, 200, 20, ID_INVERT);
     }
-    y += 12;
-    add("BUTTON", "Defaults", BS_PUSHBUTTON | WS_TABSTOP, 16, y, 90, 28, ID_DEFAULTS);
-    add("BUTTON", "Swap Players", BS_PUSHBUTTON | WS_TABSTOP, 114, y, 100, 28, ID_SWAP);
-    add("BUTTON", "OK", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 204, y, 90, 28, IDOK);
-    add("BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 106, y, 90, 28, IDCANCEL);
+    y += extra + 16;
+    add("BUTTON", "Defaults", BS_PUSHBUTTON | WS_TABSTOP, 12, y, 90, 28, ID_DEFAULTS);
+    add("BUTTON", "Swap Players", BS_PUSHBUTTON | WS_TABSTOP, 110, y, 100, 28, ID_SWAP);
+    add("BUTTON", "OK", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, y, 90, 28, IDOK);
+    add("BUTTON", "Cancel", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 102, y, 90, 28, IDCANCEL);
     return y + 40;
 }
 

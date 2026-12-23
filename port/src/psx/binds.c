@@ -2,10 +2,14 @@
  * binds.c: the controls in roguetrip.ini, for the game and for the launcher.
  *
  *   keys1=up:Up,W;down:Down,S;...      player 1's keyboard and mouse
- *   joystick1=up:D-pad up;...          and controller
+ *   joystick1=up:D-Pad Up;...          and controller
  *   controller1=1                      which controller that is, 0 for none
  *
- * and the same with 2. Without a line, its default; what a line leaves out has
+ * and the same with 2, and
+ *
+ *   invert_prowler=0 | 1               up and down swapped, for the keyboard and mouse
+ *
+ * Without a line, its default; what a line leaves out has
  * no key. A key without a name here is written as # and its code.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -27,15 +31,15 @@ static const char *const action_keys[ACTIONS] = {"up", "down", "left", "right", 
 static const char *const action_names[ACTIONS] = {
     "Up", "Down", "Left", "Right", "Square (gas)", "Cross (tight turn)", "Circle (brake)", "Triangle (rear fire)",
     "L1 (toggle down)", "R1 (toggle up)", "L2 (fire weapon)", "R2 (fire gun)", "Start (pause)", "Select",
-    "Jump", "Turbo", "Energy shield", "Previous weapon", "Next weapon", "Upgrade weapon"};
+    "Jump", "Turbo", "Energy Shield", "Previous Weapon", "Next Weapon", "Upgrade Weapon"};
 
 static const struct
 {
     int code;
     const char *name;
 } key_names[] = {
-    {VK_LBUTTON, "Left mouse"}, {VK_RBUTTON, "Right mouse"}, {VK_MBUTTON, "Middle mouse"},
-    {VK_XBUTTON1, "Mouse 4"}, {VK_XBUTTON2, "Mouse 5"}, {KEY_WHEEL_UP, "Wheel up"}, {KEY_WHEEL_DOWN, "Wheel down"},
+    {VK_LBUTTON, "Left Mouse"}, {VK_RBUTTON, "Right Mouse"}, {VK_MBUTTON, "Middle Mouse"},
+    {VK_XBUTTON1, "Mouse 4"}, {VK_XBUTTON2, "Mouse 5"}, {KEY_WHEEL_UP, "Wheel Up"}, {KEY_WHEEL_DOWN, "Wheel Down"},
     {VK_UP, "Up"}, {VK_DOWN, "Down"}, {VK_LEFT, "Left"}, {VK_RIGHT, "Right"},
     {VK_SPACE, "Space"}, {VK_RETURN, "Enter"}, {VK_BACK, "Backspace"}, {VK_TAB, "Tab"},
     {VK_LSHIFT, "Left Shift"}, {VK_RSHIFT, "Right Shift"}, {VK_LCONTROL, "Left Ctrl"}, {VK_RCONTROL, "Right Ctrl"},
@@ -49,15 +53,15 @@ static const struct
 #define KEY_NAMES ((int)(sizeof(key_names) / sizeof(key_names[0])))
 
 static const char *const joy_names[JOY_INPUTS] = {
-    "", "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "L stick press", "R stick press",
-    "D-pad up", "D-pad down", "D-pad left", "D-pad right", "L stick up", "L stick down", "L stick left", "L stick right",
-    "R stick up", "R stick down", "R stick left", "R stick right"};
+    "", "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "L Stick Press", "R Stick Press",
+    "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "L Stick Up", "L Stick Down", "L Stick Left", "L Stick Right",
+    "R Stick Up", "R Stick Down", "R Stick Left", "R Stick Right"};
 
 static const unsigned short default_keys[ACTIONS][SLOTS] = {
     {VK_UP, 'W'}, {VK_DOWN, 'S'}, {VK_LEFT, 'A'}, {VK_RIGHT, 'D'},
     {'J'}, {'K'}, {'L', VK_LCONTROL}, {'I', VK_BACK},
     {'Q'}, {'E'}, {'Z', VK_RBUTTON}, {'C', VK_LBUTTON}, {VK_RETURN}, {VK_TAB},
-    {VK_SPACE}, {VK_LSHIFT}, {VK_RSHIFT}, {KEY_WHEEL_DOWN}, {KEY_WHEEL_UP}, {'E'}};
+    {VK_SPACE}, {VK_LSHIFT}, {VK_RSHIFT}, {KEY_WHEEL_DOWN}, {KEY_WHEEL_UP}, {'F'}};
 
 static const unsigned short default_joy[ACTIONS][SLOTS] = {
     {JOY_UP}, {JOY_DOWN}, {JOY_LEFT}, {JOY_RIGHT}, {JOY_X}, {JOY_A}, {JOY_B}, {JOY_Y},
@@ -147,6 +151,7 @@ void binds_default(Binds *b, int device)
     if (device == DEV_KEYS)
     {
         memcpy(b->in[device][0], default_keys, sizeof(default_keys));
+        b->invert_prowler = 0;
         return;
     }
     memcpy(b->in[device][0], default_joy, sizeof(default_joy));
@@ -194,6 +199,28 @@ static void parse(unsigned short in[ACTIONS][SLOTS], int device, char *text)
     }
 }
 
+/* E upgraded weapons at first, and was R1 too: files from then get the new key. */
+static void move_upgrade_key(unsigned short in[ACTIONS][SLOTS])
+{
+    int a, s, on_r1 = 0, free = 1;
+
+    for (a = 0; a < ACTIONS; a++)
+    {
+        for (s = 0; s < SLOTS; s++)
+        {
+            on_r1 |= a == ACT_R1 && in[a][s] == 'E';
+            free &= in[a][s] != 'F';
+        }
+    }
+    for (s = 0; s < SLOTS && on_r1; s++)
+    {
+        if (in[ACT_UPGRADE][s] == 'E')
+        {
+            in[ACT_UPGRADE][s] = free ? 'F' : 0;
+        }
+    }
+}
+
 static const char *const line_keys[2] = {"keys", "joystick"};
 
 void binds_load(Binds *b, const char *ini_path)
@@ -221,6 +248,10 @@ void binds_load(Binds *b, const char *ini_path)
         if (strcmp(line, "keyboard") == 0)
         {
             keyboard = atoi(value);
+        }
+        if (strcmp(line, "invert_prowler") == 0)
+        {
+            b->invert_prowler = atoi(value) != 0;
         }
         for (p = 0; p < 2; p++)
         {
@@ -250,12 +281,14 @@ void binds_load(Binds *b, const char *ini_path)
         memcpy(b->in[DEV_KEYS][1], b->in[DEV_KEYS][0], sizeof(b->in[0][0]));
         memset(b->in[DEV_KEYS][0], 0, sizeof(b->in[0][0]));
     }
+    move_upgrade_key(b->in[DEV_KEYS][0]);
+    move_upgrade_key(b->in[DEV_KEYS][1]);
 }
 
 static int is_ours(const char *line)
 {
     static const char *const keys[] = {"keyboard=", "keys1=", "keys2=", "joystick1=", "joystick2=",
-                                       "controller1=", "controller2="};
+                                       "controller1=", "controller2=", "invert_prowler="};
     int i;
 
     for (i = 0; i < (int)(sizeof(keys) / sizeof(keys[0])); i++)
@@ -334,7 +367,7 @@ int binds_save(const Binds *b, const char *ini_path)
             fprintf(f, "\n");
         }
     }
-    fprintf(f, "controller1=%d\ncontroller2=%d\n", b->controller[0], b->controller[1]);
+    fprintf(f, "controller1=%d\ncontroller2=%d\ninvert_prowler=%d\n", b->controller[0], b->controller[1], b->invert_prowler);
     ok = !ferror(f);
     return fclose(f) == 0 && ok;
 }

@@ -183,6 +183,7 @@ static int holds(int player, int action, int own)
 /* The Prowler, a missile the player flies, is steered with the mouse. */
 static volatile LONG moved_x, moved_y;
 static volatile unsigned steering_at; /* when the game last asked, or 0 */
+static volatile unsigned flying_at[2]; /* and for each player, whoever has the mouse */
 
 int psx_pad_steering(void)
 {
@@ -202,6 +203,10 @@ int psx_mouse_steer(int port, int *x, int *y)
     int was = psx_pad_steering();
 
     *x = *y = 0;
+    if (port == 0 || port == 1)
+    {
+        flying_at[port] = psx_vblank_count != 0 ? psx_vblank_count : 1;
+    }
     if (port != mouse_port)
     {
         return 0;
@@ -220,6 +225,10 @@ int psx_mouse_steer(int port, int *x, int *y)
     }
     *x = *x * speed / 100;
     *y = *y * speed / 100;
+    if (setup.invert_prowler)
+    {
+        *y = -*y;
+    }
     return 1;
 }
 
@@ -451,7 +460,7 @@ static void read_sticks(int player, int c, u_char out[4])
 static unsigned bound_buttons(int player)
 {
     unsigned bits = 0;
-    int i;
+    int i, invert = setup.invert_prowler && flying_at[player] != 0 && psx_vblank_count - flying_at[player] < 15;
 
     for (i = 0; i < num_binds; i++)
     {
@@ -466,6 +475,10 @@ static unsigned bound_buttons(int player)
             psx_pad_steering())
         {
             continue;
+        }
+        if (invert && in < KEY_INPUTS && (a == ACT_UP || a == ACT_DOWN))
+        {
+            a = a == ACT_UP ? ACT_DOWN : ACT_UP;
         }
         bits |= button_bits[a];
     }

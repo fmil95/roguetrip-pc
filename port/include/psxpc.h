@@ -36,7 +36,7 @@ PSXAPI int psx_setting(const char *key, int fallback);
 #define PSX_KEY_WEAPON_DOWN 8
 #define PSX_KEY_TURBO       16 /* as long as it is held */
 #define PSX_KEY_TURBO_START 32 /* it was just pressed */
-#define PSX_KEY_USE         64 /* upgrade a weapon, as long as it is held (E, which is R1 too) */
+#define PSX_KEY_USE         64 /* upgrade a weapon, as long as it is held */
 #define PSX_KEY_USE_START   128 /* it was just pressed */
 PSXAPI unsigned int psx_shortcuts(int port);
 /* For each frame of the main menu: Escape twice closes the game. Whether it

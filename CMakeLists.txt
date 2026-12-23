@@ -2,6 +2,9 @@ cmake_minimum_required(VERSION 3.20)
 # Two builds: Release is optimized, Debug is not at all (/Od, MSVC's -O0)
 set(CMAKE_CONFIGURATION_TYPES "Release;Debug" CACHE STRING "Builds" FORCE)
 project(roguetrip_pc C CXX ASM_MASM)
+# What the launcher shows. A release on GitHub with another tag is an update to it
+# ("Beta 2" is the tag beta-2): change this for each one.
+set(PORT_VERSION "Beta")
 
 # The port is 32-bit: the game code stores pointers in s32/u32 fields.
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -109,7 +112,8 @@ add_custom_command(
 add_custom_target(overlay_names DEPENDS ${GEN}/overlay.stamp)
 
 # the game's code
-add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp)
+add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp
+    ${PORT}/src/game/coplanar.cpp)
 add_dependencies(game overlay_names)
 target_include_directories(game PRIVATE ${PORT}/include/game ${PORT}/include ${DECOMP}/include ${DECOMP}/src/main)
 target_compile_definitions(game PRIVATE PLATFORM_PC NON_MATCHING main=game_main)
@@ -139,9 +143,10 @@ set_target_properties(psx roguetrip PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT roguetrip)
 
 # picks the video settings and the disc image, and starts the game
-add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c ${PORT}/src/psx/binds.c)
-target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 user32 xinput)
-target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS)
+add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c
+    ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c)
+target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 shell32 user32 winhttp xinput)
+target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}")
 set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 if(GAME_ASAN)
