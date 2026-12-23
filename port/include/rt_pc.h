@@ -66,9 +66,6 @@ void rtUpgradersDraw(void *h, unsigned long *ot, int view, int buf, int y);
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);
 __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
-/* Surfaces of a model that run into each other in one plane (coplanar.cpp) */
-const void *rtPlanes(const void *model);
-int rtPlanesDepth(const void *planes, int at, int otz);
 /* Keys that are no single button (psxpc.h) */
 #define PSX_KEY_JUMP        1
 #define PSX_KEY_SHIELD      2

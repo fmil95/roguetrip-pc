@@ -101,7 +101,7 @@ static const char shader_src[] =
     "    uint tex : TEXCOORD1;\n"
     "    uint clut : TEXCOORD2;\n"
     "    uint twin : TEXCOORD3;\n"
-    "    int4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
+    "    uint4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
     "    float unit : TEXCOORD5; /* of the depth; 0: nothing hides it, negative: whatever is nearer does */\n"
     "};\n"
     "struct VO\n"
@@ -112,7 +112,7 @@ static const char shader_src[] =
     "    nointerpolation uint tex : TEXCOORD1;\n"
     "    nointerpolation uint clut : TEXCOORD2;\n"
     "    nointerpolation uint twin : TEXCOORD3;\n"
-    "    nointerpolation int4 lim : TEXCOORD4;\n"
+    "    nointerpolation uint4 lim : TEXCOORD4;\n"
     "    float depth : TEXCOORD5; /* negative as the unit */\n"
     "};\n"
     "\n"
@@ -403,9 +403,8 @@ typedef struct
     uint32_t tex;  /* tpage x | tpage y << 10 | mode << 20 | flags << 22 */
     uint32_t clut; /* x | y << 10 */
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
-    int16_t lim[4]; /* first and last texel used: u, v, u, v */
-    float unit;     /* GpuVertex.es */
-    float ox, oy;   /* x, y before grow() */
+    uint16_t lim[4]; /* first and last texel used: u, v, u, v */
+    float unit;      /* GpuVertex.es */
 } Vtx;
 
 /* flags in Vtx.tex, the shader's `fl` */
@@ -582,7 +581,7 @@ static int create_objects(void)
         {"TEXCOORD", 1, DXGI_FORMAT_R32_UINT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 2, DXGI_FORMAT_R32_UINT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 3, DXGI_FORMAT_R32_UINT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_SINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_UINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 5, DXGI_FORMAT_R32_FLOAT, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     static const float zero[4] = {0, 0, 0, 0};
@@ -922,8 +921,6 @@ static int draw_depths(void)
     return 1;
 }
 
-static void join_tiles(void);
-
 /* Draws the batched primitives. */
 static void flush(void)
 {
@@ -938,7 +935,6 @@ static void flush(void)
         depths = nranges = 0;
         return;
     }
-    join_tiles();
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
     {
         depths = nverts = nranges = 0;
@@ -1169,8 +1165,6 @@ static void put(Vtx *o, const uint32_t w[3], float x, float y, const GpuVertex *
     o->clut = w[1];
     o->twin = w[2];
     o->unit = 0;
-    o->ox = x;
-    o->oy = y;
 }
 
 /* The texels a primitive may use, for filtering: from..to in both directions. A
@@ -1182,10 +1176,10 @@ static void set_limits(Vtx *o, int n, int u0, int v0, int u1, int v1)
 
     for (i = 0; i < n; i++)
     {
-        o[i].lim[0] = (int16_t)u0;
-        o[i].lim[1] = (int16_t)v0;
-        o[i].lim[2] = (int16_t)(u1 > u0 ? u1 - 1 : u0);
-        o[i].lim[3] = (int16_t)(v1 > v0 ? v1 - 1 : v0);
+        o[i].lim[0] = (uint16_t)u0;
+        o[i].lim[1] = (uint16_t)v0;
+        o[i].lim[2] = (uint16_t)(u1 > u0 ? u1 - 1 : u0);
+        o[i].lim[3] = (uint16_t)(v1 > v0 ? v1 - 1 : v0);
     }
 }
 
@@ -1384,138 +1378,6 @@ static void ungrow_under(const Vtx *o)
     }
 }
 
-/* ---- the sky ---- */
-
-/* The sky is one picture cut into tiles, and so are the hills around a level. A tile ends at one
- * texel and the next one begins at the one after it (63 and 64), and with filtering each kept to
- * its own: the tiles could be told apart. Here tiles of a picture that share a corner get the same
- * place in the picture there, and their texels may come from anywhere in it. */
-#define TILES 1024      /* triangles */
-#define TILE_SLOTS 8192 /* a power of 2 */
-#define TILE_GAP 2      /* texels */
-static int tiles[TILES], ntiles; /* where they are in verts */
-
-static int tile_of(int *up, int t)
-{
-    while (up[t] != t)
-    {
-        t = up[t] = up[up[t]];
-    }
-    return t;
-}
-
-static void join_tiles(void)
-{
-    static int first[TILE_SLOTS], next[TILES * 3], up[TILES];
-    static float to[TILES * 3][2];
-    static struct
-    {
-        float u0, v0, u1, v1;
-        int count, around;
-    } sheet[TILES];
-    static char around[TILES]; /* the picture goes on from its right side to its left */
-    int i, j, k, n = ntiles;
-
-    ntiles = 0;
-    if (n < 2)
-    {
-        return;
-    }
-    memset(first, -1, sizeof(first));
-    memset(around, 0, sizeof(around));
-    for (i = 0; i < n; i++)
-    {
-        up[i] = i;
-    }
-    for (i = 0; i < n * 3; i++)
-    {
-        const Vtx *a = &verts[tiles[i / 3] + i % 3];
-        float w[3];
-        uint32_t h[3], slot;
-
-        w[0] = a->ox;
-        w[1] = a->oy;
-        w[2] = a->z;
-        memcpy(h, w, sizeof(h));
-        slot = ((h[0] * 0x9E3779B1u ^ h[1]) * 0x85EBCA77u ^ h[2]) * 0xC2B2AE3Du >> 19;
-        next[i] = first[slot];
-        first[slot] = i;
-    }
-    for (i = 0; i < n * 3; i++)
-    {
-        const Vtx *a = &verts[tiles[i / 3] + i % 3];
-        float w[3], du = 0, dv = 0;
-        uint32_t h[3], slot;
-        int count = 0;
-
-        w[0] = a->ox;
-        w[1] = a->oy;
-        w[2] = a->z;
-        memcpy(h, w, sizeof(h));
-        slot = ((h[0] * 0x9E3779B1u ^ h[1]) * 0x85EBCA77u ^ h[2]) * 0xC2B2AE3Du >> 19;
-        for (j = first[slot]; j >= 0; j = next[j])
-        {
-            const Vtx *b = &verts[tiles[j / 3] + j % 3];
-            float u = b->u - a->u, v = b->v - a->v;
-            int wraps = u > 128 || u < -128;
-
-            u -= u > 128 ? 256 : u < -128 ? -256 : 0;
-            if (b->ox != a->ox || b->oy != a->oy || b->z != a->z || b->tex != a->tex || b->clut != a->clut ||
-                b->twin != a->twin || u > TILE_GAP || u < -TILE_GAP || v > TILE_GAP || v < -TILE_GAP)
-            {
-                continue;
-            }
-            du += u;
-            dv += v;
-            count++;
-            around[i / 3] |= wraps;
-            up[tile_of(up, i / 3)] = tile_of(up, j / 3);
-        }
-        to[i][0] = a->u + du / count; /* it is there itself */
-        to[i][1] = a->v + dv / count;
-    }
-    memset(sheet, 0, sizeof(sheet[0]) * n);
-    for (i = 0; i < n; i++)
-    {
-        const Vtx *o = &verts[tiles[i]];
-        int t = tile_of(up, i);
-
-        for (k = 0; k < 3; k++)
-        {
-            if (sheet[t].count == 0 && k == 0)
-            {
-                sheet[t].u0 = sheet[t].u1 = o[k].u;
-                sheet[t].v0 = sheet[t].v1 = o[k].v;
-            }
-            if (o[k].u < sheet[t].u0) sheet[t].u0 = o[k].u;
-            if (o[k].u > sheet[t].u1) sheet[t].u1 = o[k].u;
-            if (o[k].v < sheet[t].v0) sheet[t].v0 = o[k].v;
-            if (o[k].v > sheet[t].v1) sheet[t].v1 = o[k].v;
-        }
-        sheet[t].count++;
-        sheet[t].around |= around[i];
-    }
-    for (i = 0; i < n; i++)
-    {
-        Vtx *o = &verts[tiles[i]];
-        int t = tile_of(up, i);
-
-        if (sheet[t].count < 2)
-        {
-            continue;
-        }
-        for (k = 0; k < 3; k++)
-        {
-            o[k].u = to[i * 3 + k][0];
-            o[k].v = to[i * 3 + k][1];
-            o[k].lim[0] = (int16_t)(sheet[t].around ? -2 : sheet[t].u0);
-            o[k].lim[1] = (int16_t)sheet[t].v0;
-            o[k].lim[2] = (int16_t)(sheet[t].around ? 257 : sheet[t].u1);
-            o[k].lim[3] = (int16_t)sheet[t].v1;
-        }
-    }
-}
-
 void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, const GpuVertex *c)
 {
     int64_t area = (int64_t)(b->x - a->x) * (c->y - a->y) - (int64_t)(b->y - a->y) * (c->x - a->x);
@@ -1585,8 +1447,6 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
                 o[k].unit = in[k]->es;
-                o[k].ox = o[k].x;
-                o[k].oy = o[k].y;
             }
             depths += in[0]->es != 0;
             if (st->semi)
@@ -1599,10 +1459,6 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
             }
         }
         set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
-        if (psx_opt_filter && st->exact && st->textured && a->es == 0 && ntiles < TILES)
-        {
-            tiles[ntiles++] = (int)(o - verts);
-        }
     }
     give_lock();
 }
