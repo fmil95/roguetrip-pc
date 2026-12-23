@@ -93,6 +93,8 @@ __declspec(dllimport) void psx_show(void *draw, void *display, unsigned long *ot
 __declspec(dllimport) void psx_draw_finish(void);
 /* fps_limit= in roguetrip.ini: 20, or 60 with pictures in between */
 int rt_fps_limit(void);
+/* the turn of the vehicle being chosen, without rounding its tilt to whole angles: that shakes at 60 pictures a second */
+void rt_preview_turn(int vz, short (*m)[3]);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

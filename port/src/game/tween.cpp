@@ -251,6 +251,44 @@ static void turned(s16 (*m)[3], double *v, Vec3 *pos)
     put(t, pos);
 }
 
+static s32 preview; /* rtTweenPreview is drawing */
+
+/* pos, so that it is drawn at exactly v: the matrix for that is made of rounded ones and rounded again
+ * (addMatrices in model_walk.cpp), and does not quite undo m */
+static void unturned(s16 (*turn)[3], double *place_, Vec3 *pos)
+{
+    s16(*view)[3] = ((MATRIX *)&func_801793C0(0)->unk14)->m;
+    s32 m[3][3];
+    double c[3][3], v[3], t[3], det;
+
+    for (s32 i = 0; i < 3; i++)
+    {
+        for (s32 k = 0; k < 3; k++)
+        {
+            m[i][k] = (view[i][0] * turn[k][0] + view[i][1] * turn[k][1] + view[i][2] * turn[k][2]) >> 12;
+        }
+        v[i] = (view[i][0] * place_[0] + view[i][1] * place_[1] + view[i][2] * place_[2]) / 4096;
+    }
+
+    for (s32 i = 0; i < 3; i++)
+    {
+        s32 *a = m[(i + 1) % 3], *b = m[(i + 2) % 3];
+
+        for (s32 k = 0; k < 3; k++)
+        {
+            s32 k1 = (k + 1) % 3, k2 = (k + 2) % 3;
+
+            c[i][k] = (double)a[k1] * b[k2] - (double)a[k2] * b[k1];
+        }
+    }
+    det = m[0][0] * c[0][0] + m[0][1] * c[0][1] + m[0][2] * c[0][2];
+    for (s32 i = 0; i < 3; i++)
+    {
+        t[i] = (c[0][i] * v[0] + c[1][i] * v[1] + c[2][i] * v[2]) * 4096 / det;
+    }
+    put(t, pos);
+}
+
 void rtTweenCamera(Vec3 *pos)
 {
     put(cam, pos);
@@ -264,6 +302,11 @@ void rtTweenCar(Car *car, s16 (*m)[3], Vec3 *pos)
     v[0] += cam[0];
     v[1] += cam[1];
     v[2] += cam[2];
+    if (preview)
+    {
+        unturned(m, v, pos);
+        return;
+    }
     turned(m, v, pos);
 }
 
@@ -329,18 +372,13 @@ static s32 view_key;
 static u32 hud_from, hud_to; /* what of the step's picture is the HUD, in its buffer */
 static RenderFrame *waiting; /* the step's picture has no models yet */
 
-void rtTweenStep(void)
+static void keepStep(void)
 {
     View *v = func_801793C0(0);
     Car *car;
     s16 m[3][3];
     double pos[3];
 
-    rt_tween_on = rt_fps_limit() == 60;
-    if (!rt_tween_on)
-    {
-        return;
-    }
     now++;
     at = 1;
     rt_tween = 0;
@@ -357,6 +395,26 @@ void rtTweenStep(void)
     {
         keep(v->unk4, v->unk4->obj, v->unk4->mat.m, &v->unk4->pos);
     }
+}
+
+void rtTweenStep(void)
+{
+    rt_tween_on = rt_fps_limit() == 60;
+    if (rt_tween_on)
+    {
+        keepStep();
+    }
+}
+
+/* The vehicle being chosen has a step for each picture already, and needs none in between. But it only
+ * turns, and slowly: with its place in whole units it shakes. So it is walked as those are, with fractions */
+void rtTweenPreview(RenderFrame *f)
+{
+    rt_tween_on = preview = 1;
+    keepStep();
+    func_8016DA7C(f, 0);
+    rt_tween_on = preview = 0;
+    now++; /* nothing goes on from here */
 }
 
 void rtTweenStop(void)

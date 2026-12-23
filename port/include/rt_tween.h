@@ -26,6 +26,8 @@ extern float rt_tween_part[3];
 /* before the models of a step are walked, and when the level ends */
 void rtTweenStep(void);
 void rtTweenStop(void);
+/* draws the models where they are, with the fractions of their places: the vehicle being chosen */
+void rtTweenPreview(RenderFrame *f);
 /* what of the step's picture is the HUD's */
 void rtTweenHud(RenderFrame *f, s32 end);
 /* whether its models are left for rtTweenShow */

@@ -2,6 +2,7 @@
  * overlay_glue.cpp: the running overlay, and the memory the game used by
  * address (port/include/rt_pc.h).
  */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,6 +77,23 @@ int rt_test_level(int level)
 int rt_skip_intros(void)
 {
     return psx_setting("skip_intros", 0);
+}
+
+/* RotMatrixYXZ of the angles that func_80135A84 has (game_main.cpp): the tilt goes around with the turn, 1/32 of its sine */
+void rt_preview_turn(int vz, short (*m)[3])
+{
+    const double unit = 3.14159265358979 / 2048;
+    double sz = sin(vz * unit), cz = cos(vz * unit);
+    double sx = sin(-cz * 128 * unit), cx = cos(-cz * 128 * unit);
+    double sy = sin(-sz * 128 * unit), cy = cos(-sz * 128 * unit);
+    double r[3][3] = {{cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx},
+        {sz * cx, cz * cx, -sx},
+        {cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx}};
+
+    for (int i = 0; i < 9; i++)
+    {
+        m[i / 3][i % 3] = (short)floor(r[i / 3][i % 3] * 4096 + 0.5);
+    }
 }
 
 int rt_fps_limit(void)
