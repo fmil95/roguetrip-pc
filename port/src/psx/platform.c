@@ -129,8 +129,8 @@ int psx_vram_ymask = 511;
 int psx_opt_pillarbox = -1; /* not given: on in fullscreen, off elsewhere */
 int psx_opt_dither = 0;
 int psx_opt_vsync = 1;
-int psx_opt_bilinear = 0;
-int psx_opt_filter = 0;
+int psx_opt_bilinear = 1;
+int psx_opt_filter = 1;
 int psx_opt_antialias = 8;
 /* The disc image is the first command-line argument, else disc= in roguetrip.ini, else what is in the disk folder. */
 static void load_config(int argc, char **argv)
@@ -1182,7 +1182,7 @@ static void log_stack(HANDLE thread, const CONTEXT *ctx)
     if (!sym_ready)
     {
         SymSetOptions(SYMOPT_DEFERRED_LOADS | SYMOPT_UNDNAME);
-        SymInitialize(proc, NULL, TRUE);
+        SymInitialize(proc, base_dir, TRUE);
         sym_ready = 1;
     }
     SymRefreshModuleList(proc);

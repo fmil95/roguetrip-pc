@@ -5,6 +5,7 @@
  * "Beta 2" is the tag beta-2. It has a .zip with launcher.exe, roguetrip.exe and
  * psx.dll, in it or in one folder in it. Files next to them are installed too,
  * folders are not. roguetrip.ini and the saves are never touched.
+ * There is one for each build: the one for Debug has "Debug" in its name.
  *
  * Windows lets a running program's file be renamed, not replaced: each old file is
  * moved aside, and back if anything goes wrong.
@@ -186,6 +187,16 @@ static int same_version(const char *a, const char *b)
     return *a == *b;
 }
 
+static int for_this_build(const char *name)
+{
+    size_t n = strlen(name), i;
+
+    for (i = 0; i + 5 <= n && _strnicmp(name + i, "debug", 5) != 0; i++)
+    {
+    }
+    return (i + 5 <= n) == (_stricmp(PORT_BUILD, "Debug") == 0);
+}
+
 /* UPDATE_CURRENT, UPDATE_FOUND or UPDATE_FAILED */
 static int look(void)
 {
@@ -227,12 +238,13 @@ static int look(void)
             break;
         }
         n = strlen(url);
-        if (n > 4 && _stricmp(url + n - 4, ".zip") == 0 && strncmp(url, UPDATE_FILES, strlen(UPDATE_FILES)) == 0)
+        if (n > 4 && _stricmp(url + n - 4, ".zip") == 0 && strncmp(url, UPDATE_FILES, strlen(UPDATE_FILES)) == 0 &&
+            for_this_build(strrchr(url, '/') + 1))
         {
             return UPDATE_FOUND;
         }
     }
-    snprintf(error, sizeof(error), "Version %s has no .zip file to install.", version);
+    snprintf(error, sizeof(error), "Version %s has no .zip file for this build (%s).", version, PORT_BUILD);
     return UPDATE_FAILED;
 }
 

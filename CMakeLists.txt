@@ -147,7 +147,8 @@ set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT roguetrip)
 add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c
     ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c ${PORT}/src/psx/disc.c)
 target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 shell32 user32 winhttp xinput)
-target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}")
+target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}"
+    PORT_BUILD="$<CONFIG>")
 set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 # where the player puts the disc image (disc.c)
@@ -159,3 +160,8 @@ if(GAME_ASAN)
     target_link_options(roguetrip PRIVATE /WHOLEARCHIVE:clang_rt.asan_dynamic_runtime_thunk-i386.lib)
     target_link_libraries(roguetrip PRIVATE clang_rt.asan_dynamic-i386.lib)
 endif()
+
+# the .pdb is looked for next to the program, not where it was built
+foreach(program psx roguetrip launcher)
+    target_link_options(${program} PRIVATE $<${SYMBOLS}:/PDBALTPATH:${program}.pdb>)
+endforeach()

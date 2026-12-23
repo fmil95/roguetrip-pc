@@ -418,8 +418,8 @@ static void fill_controls(void)
     SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 0), 0); /* default: auto */
 
     fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit", "60");
-    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling", "nearest");
-    fill_box(filter_box, filter_names, filter_keys, 2, "filter", "off");
+    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling", "bilinear");
+    fill_box(filter_box, filter_names, filter_keys, 2, "filter", "bilinear");
     fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias", "8");
 
     ini_get("stable_geometry", value, sizeof(value));

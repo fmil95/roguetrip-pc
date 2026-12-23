@@ -61,7 +61,7 @@ At first player 1 has the keyboard, and each player a controller. The keyboard:
 | PlayStation | Keys |
 | --- | --- |
 | D-pad | arrows or WASD |
-| Cross | K, and Space in the menus |
+| Cross | K, right Ctrl, and Space in the menus |
 | Square | J, and left Shift in the menus |
 | Circle | L, left Ctrl |
 | Triangle | I, Backspace, Esc |
@@ -151,10 +151,17 @@ downloads it, replaces the program's files and starts the launcher again. It loo
 only when you click it. `roguetrip.ini` and the memory cards stay as they are.
 
 To make a release: change `PORT_VERSION` in `CMakeLists.txt` (the launcher shows it at
-the bottom left), build Release, and publish a GitHub release with that version as its
-tag (`Beta 2` is `beta-2`) and a `.zip` with `launcher.exe`, `roguetrip.exe`,
-`psx.dll` and the empty `disk` folder. The launcher takes the newest release, prereleases too, and any tag that is
-not its own version is an update.
+the bottom left), commit and push, and run
+
+    python port/tools/package.py --publish
+
+It builds both versions from scratch, packs each into a `.zip` in `build/package`, and
+makes the GitHub release, with that version as its tag (`Beta 2` is `beta-2`) and
+`port/tools/release.md` as its text. Without `--publish` it only makes the files.
+
+The launcher takes the newest release, prereleases too, and any tag that is
+not its own version is an update. Of its files, a Debug launcher installs the `.zip`
+with `Debug` in its name, and a Release one the other.
 
 ## How it is made
 
