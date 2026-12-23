@@ -110,6 +110,9 @@ typedef struct
     int dither;
     int set_mask, check_mask;
     int exact; /* polygons and rectangles: the vertices have their exact position */
+    int scroll_h, scroll_v; /* polygons: the texture goes round in this many rows of the page (0: it does not), from this one */
+    float scroll_back;      /* and is drawn this many rows back */
+    int scroll_u, scroll_w; /* its columns there, in texels */
 } GpuState;
 
 /* hardware: try the Direct3D 11 backend, drawing VRAM at `scale` times its

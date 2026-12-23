@@ -164,11 +164,24 @@ static const char shader_src[] =
     "{\n"
     "    int mx = int(i.twin & 255u), my = int((i.twin >> 8) & 255u);\n"
     "    int ox = int((i.twin >> 16) & 255u), oy = int(i.twin >> 24);\n"
+    "    int row = v, column = u;\n"
     "    int2 tp = int2(i.tex & 1023u, (i.tex >> 10) & 1023u);\n"
     "    int2 cl = int2(i.clut & 1023u, (i.clut >> 10) & 1023u);\n"
     "    uint mode = (i.tex >> 20) & 3u;\n"
     "    u = ((u & 255) & ~mx) | (ox & mx);\n"
     "    v = ((v & 255) & ~my) | (oy & my);\n"
+    "    if ((i.tex >> 31) != 0u)\n"
+    "    {\n"
+    "        /* goes round (set_limits) */\n"
+    "        int first = i.lim.y & 255, rows = ((i.lim.y >> 8) & 255) + 1;\n"
+    "        v = first + int(uint(row - first + 4 * rows) % uint(rows));\n"
+    "        if (i.lim.z < i.lim.x)\n"
+    "        {\n"
+    "            /* and so do its columns (join_tiles) */\n"
+    "            int cols = i.lim.x - i.lim.z;\n"
+    "            u = i.lim.x + int(uint(column - i.lim.x + 1024 * cols) % uint(cols));\n"
+    "        }\n"
+    "    }\n"
     "    if (mode == 0u)\n"
     "    {\n"
     "        uint w = load16(tp + int2(u >> 2, v));\n"
@@ -219,6 +232,8 @@ static const char shader_src[] =
     "    float3 f;\n"
     "    if ((fl & 1u) != 0u)\n"
     "    {\n"
+    "        bool round = (fl & 512u) != 0u;\n"
+    "        i.uv.y -= round ? float(i.lim.w) / 256.0 : 0.0;\n"
     "        int2 n = int2(floor(i.uv + 0.001));\n"
     "        uint t = texel(i, n.x, n.y);\n"
     "        if ((g_misc.w & 1) != 0)\n"
@@ -227,6 +242,16 @@ static const char shader_src[] =
     "             * a sample mostly clear is clear. The nearest one seen gives the\n"
     "             * semi-transparency bit. */\n"
     "            int2 lo = min(int2(i.lim.xy), n), hi = max(int2(i.lim.zw), n);\n"
+    "            if (round)\n"
+    "            {\n"
+    "                lo.y = -1024;\n"
+    "                hi.y = 1024;\n"
+    "                if (i.lim.z < i.lim.x)\n"
+    "                {\n"
+    "                    lo.x = -1024;\n"
+    "                    hi.x = 1024;\n"
+    "                }\n"
+    "            }\n"
     "            float2 c = i.uv - 0.5;\n"
     "            int2 b = int2(floor(c));\n"
     "            float2 fr = c - float2(b);\n"
@@ -403,7 +428,7 @@ typedef struct
     uint32_t tex;  /* tpage x | tpage y << 10 | mode << 20 | flags << 22 */
     uint32_t clut; /* x | y << 10 */
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
-    int16_t lim[4]; /* first and last texel used: u, v, u, v */
+    int16_t lim[4]; /* first and last texel used: u, v, u, v (with FL_ROUND see set_limits) */
     float unit;     /* GpuVertex.es */
     float ox, oy;   /* x, y before grow() */
 } Vtx;
@@ -414,6 +439,7 @@ typedef struct
 #define FL_SEMI 4
 #define FL_DITHER 32
 #define FL_SET_MASK 64
+#define FL_ROUND 512 /* GpuState.scroll_h */
 /* << 3: blending mode; << 7: pass (0 every pixel, 1 opaque texels, 2 semi) */
 
 /* Consts.misc[3], the shader's g_misc.w */
@@ -1146,7 +1172,7 @@ static void words(const GpuState *st, int pass, uint32_t w[3])
 {
     uint32_t fl = (st->textured ? FL_TEXTURED : 0) | (st->raw ? FL_RAW : 0) | (st->semi ? FL_SEMI : 0) |
                   ((uint32_t)(st->abr & 3) << 3) | (st->dither ? FL_DITHER : 0) | (st->set_mask ? FL_SET_MASK : 0) |
-                  ((uint32_t)pass << 7);
+                  ((uint32_t)pass << 7) | (st->textured && st->scroll_h ? FL_ROUND : 0);
 
     w[0] = (uint32_t)(st->tpage_x & 1023) | ((uint32_t)(st->tpage_y & 1023) << 10) | ((uint32_t)(st->tex_mode & 3) << 20) |
            (fl << 22);
@@ -1175,8 +1201,9 @@ static void put(Vtx *o, const uint32_t w[3], float x, float y, const GpuVertex *
 
 /* The texels a primitive may use, for filtering: from..to in both directions. A
  * polygon's or rectangle's right and bottom edges are not drawn, so the last
- * texel is the one before `to`. */
-static void set_limits(Vtx *o, int n, int u0, int v0, int u1, int v1)
+ * texel is the one before `to`. A texture that goes round has its rows in place of the
+ * limits in v: the first one and how many, and how far back it is, in 1/256. */
+static void set_limits(const GpuState *st, Vtx *o, int n, int u0, int v0, int u1, int v1)
 {
     int i;
 
@@ -1186,6 +1213,11 @@ static void set_limits(Vtx *o, int n, int u0, int v0, int u1, int v1)
         o[i].lim[1] = (int16_t)v0;
         o[i].lim[2] = (int16_t)(u1 > u0 ? u1 - 1 : u0);
         o[i].lim[3] = (int16_t)(v1 > v0 ? v1 - 1 : v0);
+        if (st->textured && st->scroll_h)
+        {
+            o[i].lim[1] = (int16_t)(st->scroll_v | (st->scroll_h - 1) << 8);
+            o[i].lim[3] = (int16_t)(st->scroll_back * 256);
+        }
     }
 }
 
@@ -1392,12 +1424,18 @@ static void ungrow_under(const Vtx *o)
  * place in the picture there, and their texels may come from anywhere in it.
  *
  * Tiles outside the screen are not drawn, so which ones share a corner changes as the camera
- * turns, and the sky would tremble. The place that the most tiles agreed on is kept for each. */
-#define TILES 2048      /* triangles */
+ * turns, and the sky would tremble. The place that the most tiles agreed on is kept for each.
+ *
+ * The water of So Cal is the same, but its picture goes round in both directions (set_scroll). */
+#define TILES 8192      /* triangles */
 #define TILE_SLOTS 8192 /* a power of 2 */
 #define TILE_GAP 2      /* texels */
 #define TILE_FORGET 1000 /* ms without a sky: another level may have another picture there */
 static int tiles[TILES], ntiles; /* where they are in verts */
+static struct
+{
+    short u, w, h; /* of a picture that goes round: its first column, and its size (0: it does not) */
+} tile_round[TILES];
 
 typedef struct
 {
@@ -1509,9 +1547,11 @@ static void join_tiles(void)
         {
             const Vtx *b = &verts[tiles[j / 3] + j % 3];
             float u = b->u - a->u, v = b->v - a->v;
-            int wraps = u > 128 || u < -128;
+            float w = tile_round[i / 3].w ? tile_round[i / 3].w : 256, h = tile_round[i / 3].h;
+            int wraps = u > w / 2 || u < -w / 2;
 
-            u -= u > 128 ? 256 : u < -128 ? -256 : 0;
+            u -= u > w / 2 ? w : u < -w / 2 ? -w : 0;
+            v -= v > h / 2 ? h : v < -h / 2 ? -h : 0;
             if (b->ox != a->ox || b->oy != a->oy || b->z != a->z || b->tex != a->tex || b->clut != a->clut ||
                 b->twin != a->twin || u > TILE_GAP || u < -TILE_GAP || v > TILE_GAP || v < -TILE_GAP)
             {
@@ -1584,6 +1624,12 @@ static void join_tiles(void)
         {
             o[k].u = kt->to[k][0];
             o[k].v = kt->to[k][1];
+            if (tile_round[i].w)
+            {
+                o[k].lim[0] = (int16_t)(kt->around ? tile_round[i].u : kt->u0);
+                o[k].lim[2] = (int16_t)(kt->around ? tile_round[i].u - tile_round[i].w : kt->u1);
+                continue; /* its rows go round anyway */
+            }
             o[k].lim[0] = (int16_t)(kt->around ? -2 : kt->u0);
             o[k].lim[1] = (int16_t)kt->v0;
             o[k].lim[2] = (int16_t)(kt->around ? 257 : kt->u1);
@@ -1634,7 +1680,14 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
     take_lock();
     if (st->textured)
     {
-        need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->v, b->v, c->v));
+        int v0 = MIN3(a->v, b->v, c->v), v1 = MAX3(a->v, b->v, c->v);
+
+        if (st->scroll_h)
+        {
+            v0 = st->scroll_v;
+            v1 = v0 + st->scroll_h - 1;
+        }
+        need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), v0, v1);
     }
     mark_dirty(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     n = passes(st, pass, blend);
@@ -1674,9 +1727,13 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 grow_solid(o);
             }
         }
-        set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
-        if (psx_opt_filter && st->exact && st->textured && a->es == 0 && ntiles < TILES)
+        set_limits(st, o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
+        if (psx_opt_filter && st->exact && st->textured && ntiles < TILES &&
+            (st->scroll_h ? st->scroll_u >= 0 : a->es == 0))
         {
+            tile_round[ntiles].u = (short)st->scroll_u;
+            tile_round[ntiles].w = (short)(st->scroll_h ? st->scroll_w : 0);
+            tile_round[ntiles].h = (short)st->scroll_h;
             tiles[ntiles++] = (int)(o - verts);
         }
     }
@@ -1696,7 +1753,7 @@ static void quad(const GpuState *st, int blend, int pass, float x0, float y0, fl
     put(&o[3], w, x1, y0, col, u1, v0);
     put(&o[4], w, x1, y1, col, u1, v1);
     put(&o[5], w, x0, y1, col, u0, v1);
-    set_limits(o, 6, (int)u0, (int)v0, (int)u1, (int)v1);
+    set_limits(st, o, 6, (int)u0, (int)v0, (int)u1, (int)v1);
 }
 
 void d3d_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c)

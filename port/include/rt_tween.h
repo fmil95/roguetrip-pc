@@ -11,6 +11,7 @@
 
 #include "main.h"
 #include "main_b.h"
+#include "engine_math.h"
 #include "model_walk.h"
 
 #ifdef __cplusplus
@@ -41,6 +42,20 @@ void rtTweenLabel(s32 label, s32 view, Vec3 *pos, Vec3 *scr, void *prims, s32 si
 s32 rtTweenModels(RenderFrame *f);
 /* shows the pictures between the last step's and this one's, which is `f`, and finishes this one */
 void rtTweenShow(RenderFrame *f, s32 start, s32 rate);
+
+/* the textures that move by themselves went on by `frames`, but not more than `most` rows */
+void rtTweenScrolls(Scroll *list, s32 count, s32 frames, s32 most);
+/* the colors of a grid's cells, that change a little in each step. One `list` for each kind of them; put:
+ * the grid is somewhere else than in the last step, and these are not to be mixed with those of it */
+#define COLOR_LISTS 2
+void rtTweenColors(s32 list, u32 **cells, s32 count, s32 put);
+/* what has its place at `pos`, a node's, was put there in this step and did not move */
+void rtTweenPut(Vec3 *pos);
+
+/* the third of an object's sizes (Car.unkA) in this step, that has it in whole 128ths */
+void rtTweenHeight(Car *car, float size);
+/* an object's sizes for the picture being made, 4096: its own. Returns whether they are not */
+s32 rtTweenSizes(Car *car, s32 *size);
 
 /* the walk (model_walk.cpp): each puts the position in `pos` and rt_tween_part, and the turn in `m` */
 void rtTweenCamera(Vec3 *pos);
