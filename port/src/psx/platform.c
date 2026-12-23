@@ -244,7 +244,7 @@ static void load_config(int argc, char **argv)
             }
             if (strncmp(line, "stable_geometry=", 16) == 0)
             {
-                psx_exact_on = atoi(line + 16) != 0;
+                psx_exact_draw = atoi(line + 16) != 0;
             }
         }
         fclose(f);
@@ -393,6 +393,14 @@ static int set_fullscreen_mode(void)
     return display_changed;
 }
 
+const char *psx_ini_path(void)
+{
+    static char path[MAX_PATH];
+
+    snprintf(path, sizeof(path), "%sroguetrip.ini", base_dir);
+    return path;
+}
+
 PSXAPI int psx_setting(const char *key, int fallback)
 {
     char path[MAX_PATH];
@@ -455,7 +463,7 @@ static void pad_mouse(HWND hwnd, int button, int down, WPARAM held)
         SetCapture(hwnd); /* to hear of its release outside the window too */
     }
     psx_pad_mouse(button, down);
-    if (!(held & (MK_LBUTTON | MK_RBUTTON)))
+    if (!(held & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2)))
     {
         ReleaseCapture();
     }
@@ -588,17 +596,28 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP:
-            pad_mouse(hwnd, 0, msg == WM_LBUTTONDOWN, wp);
+            pad_mouse(hwnd, VK_LBUTTON, msg == WM_LBUTTONDOWN, wp);
             return 0;
         case WM_RBUTTONDOWN:
         case WM_RBUTTONUP:
-            pad_mouse(hwnd, 1, msg == WM_RBUTTONDOWN, wp);
+            pad_mouse(hwnd, VK_RBUTTON, msg == WM_RBUTTONDOWN, wp);
             return 0;
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+            pad_mouse(hwnd, VK_MBUTTON, msg == WM_MBUTTONDOWN, wp);
+            return 0;
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+            pad_mouse(hwnd, HIWORD(wp) == XBUTTON1 ? VK_XBUTTON1 : VK_XBUTTON2, msg == WM_XBUTTONDOWN, LOWORD(wp));
+            return TRUE;
         case WM_CAPTURECHANGED:
             if ((HWND)lp != hwnd)
             {
-                psx_pad_mouse(0, 0);
-                psx_pad_mouse(1, 0);
+                psx_pad_mouse(VK_LBUTTON, 0);
+                psx_pad_mouse(VK_RBUTTON, 0);
+                psx_pad_mouse(VK_MBUTTON, 0);
+                psx_pad_mouse(VK_XBUTTON1, 0);
+                psx_pad_mouse(VK_XBUTTON2, 0);
             }
             return 0;
         case WM_INPUT:
@@ -1310,7 +1329,9 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
         int h = display_mode == DISPLAY_BORDERLESS && !res_given ? GetSystemMetrics(SM_CYSCREEN) : res_h;
         render_scale = (h + 239) / 240;
     }
-    psx_exact_on = render_init(render_hw, render_scale) && psx_exact_on; /* the software renderer has no use for it */
+    psx_exact_draw = render_init(render_hw, render_scale) && psx_exact_draw; /* the software renderer has no use for it */
+    psx_fps60 = psx_setting("fps_limit", 20) >= 60;
+    psx_exact_on = psx_exact_draw || psx_fps60; /* pictures between steps move what was drawn */
     psx_gte_init();
     trace_init();
     psx_prim_base = (u_char *)module;

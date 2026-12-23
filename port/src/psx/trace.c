@@ -105,7 +105,7 @@ int trace_vblank(void)
             c.max[TR_STORE] * 1000, c.n[TR_SCANOUT], c.t[TR_SCANOUT] * 1000, c.t[TR_PRESENT] * 1000,
             c.max[TR_PRESENT] * 1000, c.n[TR_SHOW] ? c.t[TR_SHOW] * 1000 / c.n[TR_SHOW] : 0.0,
             c.max[TR_SHOW] * 1000, c.max[TR_LATE] * 1000, (unsigned)(mem.WorkingSetSize >> 20));
-    if (psx_exact_on)
+    if (psx_exact_draw)
     {
         psx_log("trace: stable geometry: %d polygons exact, %d rounded\n", c.n[TR_EXACT], c.n[TR_ROUNDED]);
     }

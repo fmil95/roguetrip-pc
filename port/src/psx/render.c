@@ -23,6 +23,14 @@ int render_is_hardware(void)
     return hw;
 }
 
+void render_list(int on)
+{
+    if (hw)
+    {
+        d3d_list(on);
+    }
+}
+
 void render_fill(int x, int y, int w, int h, uint16_t color)
 {
     if (psx_trace_on)

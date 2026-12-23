@@ -14,20 +14,22 @@
 
 #include "psx_internal.h"
 
-int psx_exact_on;
+int psx_exact_on, psx_exact_draw, psx_fps60;
 
 typedef struct
 {
-    const void *addr;
-    uint32_t frame;
-    PsxExact e;
+    uint32_t tag; /* what is not in the slot's own number of the address, and the frame */
+    uint32_t word;
+    float x, y, z;
 } Slot;
 
-/* By address: 4 MB of consecutive words without two sharing a slot (both of the
- * buffers that the game makes its primitives in). */
-#define SLOTS (1 << 20)
+/* By address: 8 MB of consecutive words without two sharing a slot (both of the
+ * buffers that the game makes its primitives in, and tween.cpp's). */
+#define SLOTS (1 << 21)
 static Slot slots[SLOTS];
 static uint32_t frame = 2;
+#define ADDR_TAG(p) ((uint32_t)(size_t)(p) >> 23) /* what the slot does not say: 9 bits */
+#define TAG(p, f)   (ADDR_TAG(p) | (f) << 9)
 
 static Slot *slot(const void *p)
 {
@@ -51,13 +53,15 @@ void psx_exact_store(const void *p, uint32_t word, const PsxExact *e)
     s = slot(p);
     if (e->ok && e->word == word)
     {
-        s->addr = p;
-        s->frame = frame;
-        s->e = *e;
+        s->tag = TAG(p, frame);
+        s->word = word;
+        s->x = e->x;
+        s->y = e->y;
+        s->z = e->z;
     }
-    else if (s->addr == p)
+    else if ((s->tag & 511) == ADDR_TAG(p))
     {
-        s->addr = NULL;
+        s->tag = 0;
     }
 }
 
@@ -71,9 +75,13 @@ int psx_exact_load(const void *p, uint32_t word, PsxExact *e)
         return 0;
     }
     s = slot(p);
-    if (s->addr == p && s->e.word == word && frame - s->frame <= 1)
+    if (s->word == word && (s->tag == TAG(p, frame) || s->tag == TAG(p, frame - 1)))
     {
-        *e = s->e;
+        e->x = s->x;
+        e->y = s->y;
+        e->z = s->z;
+        e->word = word;
+        e->ok = 1;
     }
     return e->ok;
 }
@@ -98,14 +106,14 @@ void psx_exact_moved(const void *dst, const void *src)
 
 int psx_exact_enabled(void)
 {
-    return psx_exact_on;
+    return psx_exact_draw;
 }
 
 int psx_exact_has(const void *p)
 {
     PsxExact e;
 
-    return psx_exact_load(p, *(const uint32_t *)p, &e);
+    return psx_exact_draw && psx_exact_load(p, *(const uint32_t *)p, &e);
 }
 
 /* The game moved a vertex held in a register by whole pixels. */

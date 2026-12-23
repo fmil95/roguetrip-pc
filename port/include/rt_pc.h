@@ -52,6 +52,11 @@ int rt_start_level(void);
 int rt_start_car(void);
 /* credits_music= in roguetrip.ini: whether the credits after the ending have music. */
 int rt_credits_music(void);
+/* minimap_upgraders= in roguetrip.ini: the places for repairs and weapon upgrades, on the radar (upgraders.cpp). */
+int rt_minimap_upgraders(void);
+void rtUpgradersNewLevel(void);
+/* Hud is main.h's */
+void rtUpgradersDraw(void *h, unsigned long *ot, int view, int buf, int y);
 /* Hor+ (platform.c): the width of a level's 3D view, 320 without it, and
  * where in VRAM its two buffers are. */
 __declspec(dllimport) int psx_wide_width(void);
@@ -76,6 +81,18 @@ __declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const 
 __declspec(dllimport) int psx_exact_has(const void *p);
 __declspec(dllimport) int psx_exact_enabled(void);
 __declspec(dllimport) void psx_exact_ldtr(const void *m, const void *v);
+/* Pictures between the game's steps (psxpc.h, rt_tween.h) */
+typedef struct PsxMove
+{
+    float m[3][3], t[3];
+    float x, y, h;
+} PsxMove;
+__declspec(dllimport) void psx_exact_addtr(float x, float y, float z);
+__declspec(dllimport) void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
+__declspec(dllimport) void psx_show(void *draw, void *display, unsigned long *ot, int step);
+__declspec(dllimport) void psx_draw_finish(void);
+/* fps_limit= in roguetrip.ini: 20, or 60 with pictures in between */
+int rt_fps_limit(void);
 /* the system clock / 8 since start (psxpc.h) */
 unsigned int psx_clock8(void);
 #ifdef __cplusplus

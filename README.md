@@ -48,7 +48,13 @@ Borderless stretch it to the window.
 
 ## Controls
 
-An XInput controller is a DualShock, with vibration. The keyboard:
+**Keyboard and Mouse** and **Joystick** in the launcher set what every key, mouse
+button and controller button does, for each of the two players: click a box and press
+the new one. Joystick also has which controller is whose; it takes XInput (Xbox)
+controllers, which are DualShocks to the game, with vibration. A stick's direction
+that is given an action does only that.
+
+At first player 1 has the keyboard, and each player a controller. The keyboard:
 
 | PlayStation | Keys |
 | --- | --- |
@@ -80,8 +86,9 @@ as fast as the usual 100.
 
 In the main menu, Esc twice closes the game.
 
-With one controller and the keyboard, two can play: set Keyboard to Player 2 in
-the launcher. The mouse goes with the keyboard.
+With one controller and the keyboard, two can play: **Swap Players** in either window
+gives the keyboard to player 2, or the controller. The mouse flies the Prowler for the
+player who has mouse buttons. Esc is always Triangle too.
 
 ## Stable 3D
 
@@ -89,6 +96,16 @@ This setting of the launcher (with the hardware renderer) draws models without t
 PS1's wobble and bent textures, and in full detail at any distance: the original
 shows simpler models and ground far away, or leaves them out until they are near.
 It also closes the cracks the original shows between pieces of the ground.
+
+## FPS Limit
+
+The game runs at 20 frames a second. With **60 FPS** it still does, so that nothing
+in it changes, and two pictures are drawn between each two of its own, with the
+camera, the level, the cars and the other models part of the way. It adds no delay.
+Shots, smoke, the radar and the like still move 20 times a second, and so does
+everything on a split screen.
+
+It is smoothest with a resolution of 60 Hz (or 120), and with Stable 3D.
 
 ## Skip Intros
 
@@ -103,6 +120,10 @@ bonus vehicles. Big Daddy exists only in Nuke York, so he starts there.
 **Enable Credits music** plays a song during the credits after the ending, which were
 silent on the PlayStation. It is on the disc, as the last track, but the game never
 played it.
+
+**Show upgraders in minimap** marks on the radar where cars are repaired (a red cross
+on white) and where weapons are upgraded (a triangle on orange). Those too far away
+are at its edge, as the cars are.
 
 ## How it is made
 
@@ -119,6 +140,10 @@ played it.
   to their first values and points the shared entry points at it.
 - **Models.** The `.DMD` files contain pointers for the PS1 address they were
   loaded to. `model_file.cpp` walks the tree and relocates them.
+- **60 FPS.** `tween.cpp` keeps where the camera and everything that moves were a
+  step ago, walks the models again for each picture in between, and copies the rest
+  of the step's picture, moved as the camera. `behind.c` draws each picture on a
+  thread of its own while the game makes the next.
 - **Null pointers.** The PS1 had readable memory at address 0, and the game
   reads through null pointers in places. Those found are guarded in the code;
   `nullread.c` lets any others through and logs each place once.
@@ -155,7 +180,8 @@ found.
 `roguetrip.log` has what happened, with a stack trace after a crash. For tests,
 the environment variable `ROGUETRIP_INPUT="600+10=START,900+10=2CROSS"` presses
 buttons at given vertical blanks (`2` for the second player), and
-`ROGUETRIP_WAV=file` records the sound.
+`ROGUETRIP_WAV=file` records the sound. `ROGUETRIP_HWSHOT=900+10` saves the window's
+picture at blank 900, and the 10 after it (Direct3D 11).
 
 `cmake -S . -B build/asan -A Win32 -DGAME_ASAN=ON` builds the game with
 AddressSanitizer, which finds the places that relied on what the PS1's linker put

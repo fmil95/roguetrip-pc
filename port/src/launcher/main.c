@@ -14,9 +14,10 @@
  *     distance (hardware renderer)
  *   antialias=0 | 2 | 4 | 8: samples a pixel (hardware renderer)
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
- *   keyboard=1 | 2: the player the keyboard belongs to
  *   skip_intros=0 | 1 | 2: start with the intros, at the main menu, or in a game
  *   start_level=0..11, start_car=0..16: that game's level and character, by the game's numbers
+ *   minimap_upgraders=0 | 1: the places that repair cars and upgrade weapons, on the minimap
+ * and those of the controls (controls.c, ../psx/binds.c).
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -27,6 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../psx/binds.h"
+#include "controls.h"
+
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' "  \
                         "version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' " \
                         "language='*'\"")
@@ -36,6 +40,7 @@ enum
 {
     ID_DISPLAY = 100,
     ID_RESOLUTION,
+    ID_FPS,
     ID_SCALING,
     ID_RENDERER,
     ID_SCALE,
@@ -44,11 +49,13 @@ enum
     ID_FILTER,
     ID_ANTIALIAS,
     ID_STABLE,
-    ID_KEYBOARD,
+    ID_KEYS,
+    ID_JOYSTICK,
     ID_SKIP,
     ID_LEVEL,
     ID_CAR,
     ID_CREDITS,
+    ID_UPGRADERS,
     ID_PLAY
 };
 
@@ -63,8 +70,6 @@ static const char *const filter_keys[] = {"off", "bilinear"};
 static const char *const filter_names[] = {"Off", "Bilinear"};
 static const char *const antialias_keys[] = {"0", "2", "4", "8"};
 static const char *const antialias_names[] = {"Off", "x2", "x4", "x8"};
-static const char *const keyboard_keys[] = {"1", "2"};
-static const char *const keyboard_names[] = {"Player 1", "Player 2"};
 static const char *const skip_keys[] = {"0", "1", "2"};
 static const char *const skip_names[] = {"Don't Skip", "Skip to Menu", "Skip to Game"};
 #define SKIP_TO_GAME 2
@@ -82,7 +87,9 @@ static const char *const car_names[] = {"Meat Wagon", "Destroying Angel", "Pyro"
 #define BIG_DADDY 13 /* he is part of Nuke York: no other level has his code */
 #define NUKE_YORK 11
 static const char *const scale_keys[] = {"0", "1", "2", "3", "4", "5", "6", "7", "8"};
-static const char *const scale_names[] = {"Auto (from the resolution)", "Native (1x)", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
+static const char *const fps_names[] = {"20 FPS", "60 FPS"};
+static const char *const fps_keys[] = {"20", "60"};
+static const char *const scale_names[] = {"Auto", "1x", "2x", "3x", "4x", "5x", "6x", "7x", "8x"};
 
 typedef struct Mode
 {
@@ -97,12 +104,11 @@ static char exe_dir[MAX_PATH];
 #define DEFAULT_DISPLAY 3 /* windowed */
 #define TITLE "Rogue Trip: Vacation 2012"
 
-static HWND display_box, resolution_box, renderer_box, scale_box;
+static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
-static HWND skip_box, level_box, car_box, credits_check;
+static HWND skip_box, level_box, car_box, credits_check, upgraders_check;
 static int starting; /* the game was started and its window is not there yet */
 static HWND scaling_box, filter_box, antialias_box;
-static HWND keyboard_box;
 static HFONT ui_font;
 static int dpi = 96;
 
@@ -222,11 +228,12 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             if (strncmp(line, "disc=", 5) == 0 || strncmp(line, "display=", 8) == 0 || strncmp(line, "resolution=", 11) == 0 ||
                 strncmp(line, "renderer=", 9) == 0 || strncmp(line, "scale=", 6) == 0 ||
                 strncmp(line, "pillarbox=", 10) == 0 || strncmp(line, "dither=", 7) == 0 ||
-                strncmp(line, "vsync=", 6) == 0 || strncmp(line, "keyboard=", 9) == 0 ||
+                strncmp(line, "vsync=", 6) == 0 || strncmp(line, "minimap_upgraders=", 18) == 0 ||
                 strncmp(line, "scaling=", 8) == 0 || strncmp(line, "filter=", 7) == 0 ||
                 strncmp(line, "antialias=", 10) == 0 || strncmp(line, "stable_geometry=", 16) == 0 ||
                 strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "start_level=", 12) == 0 ||
-                strncmp(line, "start_car=", 10) == 0 || strncmp(line, "credits_music=", 14) == 0)
+                strncmp(line, "start_car=", 10) == 0 || strncmp(line, "credits_music=", 14) == 0 ||
+                strncmp(line, "fps_limit=", 10) == 0)
             {
                 continue;
             }
@@ -258,9 +265,10 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys), picked(filter_box, filter_keys),
             picked(antialias_box, antialias_keys), checked(stable_check));
-    fprintf(f, "keyboard=%s\nskip_intros=%s\n", picked(keyboard_box, keyboard_keys), picked(skip_box, skip_keys));
-    fprintf(f, "start_level=%s\nstart_car=%s\ncredits_music=%d\n", picked(level_box, level_keys), picked(car_box, car_keys),
-            checked(credits_check));
+    fprintf(f, "fps_limit=%s\n", picked(fps_box, fps_keys));
+    fprintf(f, "skip_intros=%s\n", picked(skip_box, skip_keys));
+    fprintf(f, "start_level=%s\nstart_car=%s\ncredits_music=%d\nminimap_upgraders=%d\n", picked(level_box, level_keys), picked(car_box, car_keys),
+            checked(credits_check), checked(upgraders_check));
     fclose(f);
     return 1;
 }
@@ -385,6 +393,7 @@ static void fill_controls(void)
     ini_get("scale", value, sizeof(value));
     SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 4), 0); /* default: 4x */
 
+    fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit");
     fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling");
     fill_box(filter_box, filter_names, filter_keys, 2, "filter");
     fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias");
@@ -398,12 +407,13 @@ static void fill_controls(void)
     ini_get("vsync", value, sizeof(value));
     SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
 
-    fill_box(keyboard_box, keyboard_names, keyboard_keys, 2, "keyboard");
     fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros");
     fill_box(level_box, level_names, level_keys, LEVELS, "start_level");
     fill_box(car_box, car_names, car_keys, CARS, "start_car");
     ini_get("credits_music", value, sizeof(value));
     SendMessageA(credits_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
+    ini_get("minimap_upgraders", value, sizeof(value));
+    SendMessageA(upgraders_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* and this */
     update_enabled();
 }
 
@@ -591,7 +601,7 @@ static void create_controls(HWND hwnd)
     const int lx = 24, cx = 120, cw = 220, row = 34;
     int y = 40;
 
-    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 306, 0);
+    add(hwnd, "BUTTON", "Video", BS_GROUPBOX, 12, 10, 352, 340, 0);
     add(hwnd, "STATIC", "Renderer", SS_LEFT, lx, y + 4, 90, 20, 0);
     renderer_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_RENDERER);
     y += row;
@@ -601,34 +611,39 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Resolution", SS_LEFT, lx, y + 4, 90, 20, 0);
     resolution_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 400, ID_RESOLUTION);
     y += row;
+    add(hwnd, "STATIC", "FPS Limit", SS_LEFT, lx, y + 4, 90, 20, 0);
+    fps_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_FPS);
+    y += row;
     add(hwnd, "STATIC", "Scaling", SS_LEFT, lx, y + 4, 90, 20, 0);
     scaling_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_SCALING);
     y += row;
-    add(hwnd, "STATIC", "Internal res.", SS_LEFT, lx, y + 4, 90, 20, 0);
+    add(hwnd, "STATIC", "Internal Reso", SS_LEFT, lx, y + 4, 90, 20, 0);
     scale_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 300, ID_SCALE);
-    y += row;
-    stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_STABLE);
-    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
-    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_DITHER);
     y += row;
     add(hwnd, "STATIC", "Filtering", SS_LEFT, lx, y + 4, 90, 20, 0);
     filter_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_FILTER);
     y += row;
     add(hwnd, "STATIC", "Antialiasing", SS_LEFT, lx, y + 4, 90, 20, 0);
     antialias_box = add(hwnd, "COMBOBOX", "", combo, cx, y, cw, 200, ID_ANTIALIAS);
+    y += row;
+    stable_check = add(hwnd, "BUTTON", "Stable 3D", BS_AUTOCHECKBOX | WS_TABSTOP, lx, y + 2, 100, 20, ID_STABLE);
+    vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 136, y + 2, 100, 20, ID_VSYNC);
+    dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 248, y + 2, 100, 20, ID_DITHER);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 326, 352, 200, 0);
-    add(hwnd, "STATIC", "Keyboard", SS_LEFT, lx, 356, 90, 20, 0);
-    keyboard_box = add(hwnd, "COMBOBOX", "", combo, cx, 352, cw, 200, ID_KEYBOARD);
-    add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 390, 90, 20, 0);
-    skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 386, cw, 200, ID_SKIP);
-    add(hwnd, "STATIC", "Level", SS_LEFT, lx, 424, 90, 20, 0);
-    level_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 340, ID_LEVEL);
-    add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 458, 94, 20, 0);
-    car_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_CAR);
-    credits_check = add(hwnd, "BUTTON", "Enable Credits music", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 490, 200, 20, ID_CREDITS);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, 352, 200, 0);
+    add(hwnd, "STATIC", "Controls", SS_LEFT, lx, 390, 90, 20, 0);
+    add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 134, 25, ID_KEYS);
+    add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 140, 385, 80, 25, ID_JOYSTICK);
+    add(hwnd, "STATIC", "Skip Intros", SS_LEFT, lx, 424, 90, 20, 0);
+    skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 200, ID_SKIP);
+    add(hwnd, "STATIC", "Level", SS_LEFT, lx, 458, 90, 20, 0);
+    level_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_LEVEL);
+    add(hwnd, "STATIC", "Auto Mercenary", SS_LEFT, lx, 492, 94, 20, 0);
+    car_box = add(hwnd, "COMBOBOX", "", combo, cx, 488, cw, 340, ID_CAR);
+    credits_check = add(hwnd, "BUTTON", "Enable Credits music", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 524, 144, 20, ID_CREDITS);
+    upgraders_check = add(hwnd, "BUTTON", "Show upgraders in minimap", BS_AUTOCHECKBOX | WS_TABSTOP, 176, 524, 180, 20, ID_UPGRADERS);
 
-    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 540, 90, 28, ID_PLAY);
+    add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, 274, 574, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -660,6 +675,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     {
                         update_enabled();
                     }
+                    break;
+                case ID_KEYS:
+                case ID_JOYSTICK:
+                    controls_window(hwnd, LOWORD(wp) == ID_KEYS ? DEV_KEYS : DEV_JOY, ini_path, ui_font, dpi);
                     break;
                 case ID_PLAY:
                 case IDOK:
@@ -722,7 +741,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     wc.lpszClassName = "RogueTripLauncher";
     RegisterClassA(&wc);
 
-    SetRect(&rc, 0, 0, scale(376), scale(582));
+    SetRect(&rc, 0, 0, scale(376), scale(616));
     AdjustWindowRect(&rc, style, FALSE);
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);

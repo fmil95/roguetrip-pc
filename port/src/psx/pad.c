@@ -1,6 +1,6 @@
 /*
  * pad.c: controllers (libpad). The driver filled the buffers given to
- * PadInitDirect at each vertical blank; here keyboard and XInput state is
+ * PadInitDirect at each vertical blank; here keyboard, mouse and XInput state is
  * written there in the same format: status, id, active-low button bits,
  * then the sticks (right x, y, left x, y). An XInput controller is a
  * DualShock in analog mode, the keyboard alone a digital pad.
@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "binds.h"
 #include "libpad.h"
 #include "psx_internal.h"
 #include "psxpc.h"
@@ -38,62 +39,145 @@ enum
 
 static u_char *pad_buf[2];
 static int pad_started;
-static volatile unsigned keys;
-static volatile unsigned wasd; /* the D-pad's buttons held with W, A, S and D */
 
-static const struct
+/* ---- keys, mouse buttons and controller buttons -------------------------------- */
+
+/* Every input has a number: keys and the mouse as in binds.h, then each
+ * controller's. binds[] says what they do (binds.c reads it from
+ * roguetrip.ini). Outside a level, Jump is Cross and Turbo is Square; what an
+ * input was when it was pressed stays so until it is let go. */
+#define PADS         4
+#define PAD_INPUT(c) (KEY_INPUTS + (c) * JOY_INPUTS)
+#define INPUTS       PAD_INPUT(PADS)
+#define QUICK_BLANKS 5 /* a quick click lasts long enough for the game to see it */
+
+static struct
 {
-    int vk;
-    unsigned bit;
-} keymap[] = {
-    /* platform.c passes left and right Shift/Ctrl apart */
-    {VK_UP, PAD_UP},          {'W', PAD_UP},
-    {VK_DOWN, PAD_DOWN},      {'S', PAD_DOWN},
-    {VK_LEFT, PAD_LEFT},      {'A', PAD_LEFT},
-    {VK_RIGHT, PAD_RIGHT},    {'D', PAD_RIGHT},
-    {'I', PAD_TRIANGLE},      {VK_BACK, PAD_TRIANGLE}, {VK_ESCAPE, PAD_TRIANGLE},
-    {'J', PAD_SQUARE},
-    {'K', PAD_CROSS},
-    {'L', PAD_CIRCLE},        {VK_LCONTROL, PAD_CIRCLE},
-    {'Q', PAD_L1},            {'E', PAD_R1},
-    {'Z', PAD_L2},            {'C', PAD_R2},
-    {VK_RETURN, PAD_START},   {VK_TAB, PAD_SELECT},
-};
+    unsigned short input;
+    unsigned char player, action;
+} binds[2 * 2 * ACTIONS * SLOTS];
+static volatile int num_binds;
+static Binds setup;
+static volatile LONG held[INPUTS];
+static volatile LONG quick[INPUTS];   /* blanks it still counts as held */
+static volatile LONG playing_in[INPUTS]; /* was it pressed in a level? */
+static volatile LONG hit[2][ACTIONS]; /* pressed since the game asked (psx_shortcuts) */
+static volatile LONG wheel[2];        /* changes of weapon to do, next is positive */
+static volatile LONG escapes;         /* psx_menu_quit */
+static int has_keys[2];               /* a player with any key or mouse button */
+static int mouse_port;                /* whose the mouse is */
+static int escape_port;
+static volatile unsigned playing_at;  /* when the game last asked, or 0 */
 
-/* ---- mouse, and keys that do what took several buttons ---------------------- */
+static const unsigned button_bits[ACT_BUTTONS] = {
+    PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_SQUARE, PAD_CROSS, PAD_CIRCLE,
+    PAD_TRIANGLE, PAD_L1, PAD_R1, PAD_L2, PAD_R2, PAD_START, PAD_SELECT};
 
-/* The left button is R2 (machine gun), the right one L2 (special weapon). A
- * quick click lasts long enough for the game to see it. */
-#define CLICK_BLANKS 5
-static const unsigned mouse_bit[2] = {PAD_R2, PAD_L2};
-static volatile int mouse_down[2], mouse_left[2];
-
-/* The rest goes to the game directly, once a frame of a level
- * (psx_shortcuts): Space jumps, left Shift is the turbo, right Shift the
- * energy shield, the wheel changes weapon, and E, which is R1 as well,
- * upgrades one where that is done. */
-static volatile LONG shield_down, shield_hit, use_down, use_hit, wheel;
-static volatile LONG escape_down, escapes; /* psx_menu_quit */
-
-/* Space and left Shift are buttons outside a level. What they were when
- * pressed stays so until they are let go. */
-typedef struct DualKey
+static int is_mouse(int input)
 {
-    int vk;
-    unsigned bit;
-    volatile LONG button;    /* held, as that button */
-    volatile LONG down, hit; /* held, as the game's own; and pressed since it asked */
-} DualKey;
-static DualKey dual[] = {{VK_SPACE, PAD_CROSS}, {VK_LSHIFT, PAD_SQUARE}};
-#define JUMP  dual[0]
-#define TURBO dual[1]
-static volatile unsigned playing_at; /* when the game last asked, or 0 */
+    return (input >= VK_LBUTTON && input <= VK_XBUTTON2 && input != VK_CANCEL) || input == KEY_WHEEL_UP ||
+           input == KEY_WHEEL_DOWN;
+}
 
-static int keyboard_port(void);
+static void load_binds(void)
+{
+    int d, p, a, s, n = 0, has_mouse[2] = {0, 0};
+
+    if (num_binds != 0)
+    {
+        return;
+    }
+    binds_load(&setup, psx_ini_path());
+    for (d = 0; d < 2; d++)
+    {
+        for (p = 0; p < 2; p++)
+        {
+            for (a = 0; a < ACTIONS; a++)
+            {
+                for (s = 0; s < SLOTS; s++)
+                {
+                    int in = setup.in[d][p][a][s];
+
+                    if (in == 0 || (d == DEV_JOY && setup.controller[p] == 0))
+                    {
+                        continue;
+                    }
+                    if (d == DEV_KEYS)
+                    {
+                        has_keys[p] = 1;
+                        has_mouse[p] |= is_mouse(in);
+                    }
+                    binds[n].input = (unsigned short)(d == DEV_KEYS ? in : PAD_INPUT(setup.controller[p] - 1) + in);
+                    binds[n].player = (unsigned char)p;
+                    binds[n].action = (unsigned char)a;
+                    n++;
+                }
+            }
+        }
+    }
+    escape_port = !has_keys[0] && has_keys[1];
+    mouse_port = has_mouse[0] ? 0 : has_mouse[1] ? 1 : escape_port;
+    num_binds = n;
+}
 
 static int playing(void)
 {
     return playing_at != 0 && psx_vblank_count - playing_at < 15;
+}
+
+static void press(int input)
+{
+    int i;
+
+    if (held[input])
+    {
+        return;
+    }
+    playing_in[input] = playing();
+    held[input] = 1;
+    for (i = 0; i < num_binds; i++)
+    {
+        int p = binds[i].player, a = binds[i].action;
+
+        if (binds[i].input != input || a < ACT_BUTTONS || !playing_in[input])
+        {
+            continue;
+        }
+        if (a == ACT_NEXT || a == ACT_PREVIOUS)
+        {
+            LONG by = a == ACT_NEXT ? 1 : -1, w = wheel[p];
+
+            w = w * by > 0 ? w + by : by;
+            InterlockedExchange(&wheel[p], w > 3 ? 3 : w < -3 ? -3 : w);
+        }
+        else
+        {
+            hit[p][a] = 1;
+        }
+    }
+}
+
+static void release(int input)
+{
+    held[input] = 0;
+}
+
+/* is it held, for what the PC adds (own), or as a button? */
+static int holds(int player, int action, int own)
+{
+    int i;
+
+    for (i = 0; i < num_binds; i++)
+    {
+        int in = binds[i].input;
+
+        if (binds[i].player == player && binds[i].action == action && (held[in] || (!own && quick[in] > 0)) &&
+            !playing_in[in] == !own)
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* The Prowler, a missile the player flies, is steered with the mouse. */
@@ -118,7 +202,7 @@ int psx_mouse_steer(int port, int *x, int *y)
     int was = psx_pad_steering();
 
     *x = *y = 0;
-    if (port != keyboard_port())
+    if (port != mouse_port)
     {
         return 0;
     }
@@ -139,88 +223,84 @@ int psx_mouse_steer(int port, int *x, int *y)
     return 1;
 }
 
+/* button: Windows' code for it, VK_LBUTTON and so on */
 void psx_pad_mouse(int button, int down)
 {
-    mouse_down[button] = down;
     if (down)
     {
-        mouse_left[button] = CLICK_BLANKS;
+        press(button);
+        quick[button] = QUICK_BLANKS;
+    }
+    else
+    {
+        release(button);
     }
 }
 
 /* notches: away from the player is positive */
 void psx_pad_wheel(int notches)
 {
-    LONG w = wheel;
+    int input = notches > 0 ? KEY_WHEEL_UP : KEY_WHEEL_DOWN;
 
-    if (!playing())
+    for (notches = abs(notches); notches > 0; notches--)
     {
-        return;
+        press(input);
+        release(input);
+        quick[input] = QUICK_BLANKS;
     }
-    w = (w > 0) == (notches > 0) ? w + notches : notches;
-    InterlockedExchange(&wheel, w > 3 ? 3 : w < -3 ? -3 : w);
 }
 
-static int keyboard_port(void)
-{
-    static int port = -1;
-
-    if (port < 0)
-    {
-        port = psx_setting("keyboard", 1) == 2 ? 1 : 0;
-    }
-    return port;
-}
-
+/* What is no button of the PS1's goes to the game directly, once a frame of a level. */
 unsigned int psx_shortcuts(int port)
 {
-    static int turned; /* the wheel's last notch: the game wants a gap before the next */
+    static int turned[2]; /* the last change of weapon: the game wants a gap before the next */
     unsigned r = 0;
     LONG w;
 
-    if (port != keyboard_port())
+    if (port < 0 || port > 1)
     {
         return 0;
     }
     if (!playing())
     {
-        JUMP.hit = TURBO.hit = shield_hit = use_hit = wheel = 0;
+        memset((void *)hit, 0, sizeof(hit));
+        wheel[0] = wheel[1] = 0;
     }
     playing_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
-    if (InterlockedExchange(&JUMP.hit, 0) || JUMP.down)
+    if (InterlockedExchange(&hit[port][ACT_JUMP], 0) || holds(port, ACT_JUMP, 1))
     {
         r |= PSX_KEY_JUMP;
     }
-    if (InterlockedExchange(&TURBO.hit, 0))
+    if (InterlockedExchange(&hit[port][ACT_TURBO], 0))
     {
         r |= PSX_KEY_TURBO | PSX_KEY_TURBO_START;
     }
-    if (TURBO.down)
+    if (holds(port, ACT_TURBO, 1))
     {
         r |= PSX_KEY_TURBO;
     }
-    if (InterlockedExchange(&shield_hit, 0))
+    if (InterlockedExchange(&hit[port][ACT_SHIELD], 0))
     {
         r |= PSX_KEY_SHIELD;
     }
-    if (InterlockedExchange(&use_hit, 0))
+    if (InterlockedExchange(&hit[port][ACT_UPGRADE], 0))
     {
         r |= PSX_KEY_USE | PSX_KEY_USE_START;
     }
-    if (use_down)
+    if (holds(port, ACT_UPGRADE, 1))
     {
         r |= PSX_KEY_USE;
     }
-    w = wheel;
-    if (turned || w == 0)
+    w = wheel[port];
+    if (turned[port] || w == 0)
     {
-        turned = 0;
+        turned[port] = 0;
     }
     else
     {
-        turned = 1;
+        turned[port] = 1;
         r |= w > 0 ? PSX_KEY_WEAPON_UP : PSX_KEY_WEAPON_DOWN;
-        InterlockedExchangeAdd(&wheel, w > 0 ? -1 : 1);
+        InterlockedExchangeAdd(&wheel[port], w > 0 ? -1 : 1);
     }
     return r;
 }
@@ -257,83 +337,34 @@ int psx_menu_quit(void)
     return waiting;
 }
 
-/* Lets go of everything, when the window loses the keyboard. */
+/* Lets go of every key, when the window loses the keyboard. */
 void psx_pad_release(void)
-{
-    keys = wasd = 0;
-    mouse_down[0] = mouse_down[1] = 0;
-    shield_down = use_down = escape_down = 0;
-    JUMP.down = JUMP.button = TURBO.down = TURBO.button = 0;
-}
-
-void psx_pad_key(int vk, int down)
 {
     int i;
 
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < KEY_INPUTS; i++)
     {
-        DualKey *k = &dual[i];
+        release(i);
+    }
+}
 
-        if (k->vk != vk)
-        {
-            continue;
-        }
-        if (!down)
-        {
-            k->down = k->button = 0;
-        }
-        else if (!k->down && !k->button)
-        {
-            if (playing())
-            {
-                k->down = k->hit = 1;
-            }
-            else
-            {
-                k->button = 1;
-            }
-        }
-    }
-    if (vk == VK_ESCAPE)
+/* platform.c passes left and right Shift and Ctrl apart */
+void psx_pad_key(int vk, int down)
+{
+    if (vk <= 0 || vk > 255)
     {
-        if (down && !escape_down)
-        {
-            InterlockedIncrement(&escapes);
-        }
-        escape_down = down;
+        return;
     }
-    if (vk == VK_RSHIFT)
+    if (!down)
     {
-        if (down && !shield_down)
-        {
-            shield_hit = 1;
-        }
-        shield_down = down;
+        release(vk);
+        return;
     }
-    if (vk == 'E')
+    if (vk == VK_ESCAPE && !held[vk])
     {
-        if (down && !use_down)
-        {
-            use_hit = 1;
-        }
-        use_down = down;
+        InterlockedIncrement(&escapes);
     }
-    for (i = 0; i < (int)(sizeof(keymap) / sizeof(keymap[0])); i++)
-    {
-        if (keymap[i].vk == vk)
-        {
-            volatile unsigned *held = vk == 'W' || vk == 'A' || vk == 'S' || vk == 'D' ? &wasd : &keys;
-
-            if (down)
-            {
-                *held |= keymap[i].bit;
-            }
-            else
-            {
-                *held &= ~keymap[i].bit;
-            }
-        }
-    }
+    press(vk);
 }
 
 /* A stick's position as the DualShock gave it: 0 to 255, 128 at rest. */
@@ -347,40 +378,110 @@ static u_char axis(int v, int invert)
     return (u_char)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
-static unsigned xinput_buttons(int index, int *connected, u_char sticks[4])
-{
-    XINPUT_STATE s;
-    unsigned b = 0;
-    WORD w;
+static u_char sticks[PADS][4]; /* as in the buffers */
+static int connected[PADS];
 
-    *connected = 0;
-    if (XInputGetState(index, &s) != ERROR_SUCCESS)
+/* What the players' controllers do since the last blank. */
+static void read_controllers(void)
+{
+    static int absent[PADS]; /* asking for a missing controller is slow: not at every blank */
+    int c, i;
+
+    for (c = 0; c < PADS; c++)
     {
-        return 0;
+        XINPUT_STATE s;
+        unsigned now = 0;
+
+        if ((setup.controller[0] != c + 1 && setup.controller[1] != c + 1) || (absent[c] > 0 && --absent[c] > 0))
+        {
+            continue;
+        }
+        connected[c] = XInputGetState(c, &s) == ERROR_SUCCESS;
+        if (connected[c])
+        {
+            now = binds_joystick(&s);
+            sticks[c][0] = axis(s.Gamepad.sThumbRX, 0);
+            sticks[c][1] = axis(s.Gamepad.sThumbRY, 1);
+            sticks[c][2] = axis(s.Gamepad.sThumbLX, 0);
+            sticks[c][3] = axis(s.Gamepad.sThumbLY, 1);
+        }
+        else
+        {
+            absent[c] = 120;
+        }
+        for (i = 1; i < JOY_INPUTS; i++)
+        {
+            if (now >> i & 1)
+            {
+                press(PAD_INPUT(c) + i);
+            }
+            else
+            {
+                release(PAD_INPUT(c) + i);
+            }
+        }
     }
-    *connected = 1;
-    w = s.Gamepad.wButtons;
-    if (w & XINPUT_GAMEPAD_DPAD_UP) b |= PAD_UP;
-    if (w & XINPUT_GAMEPAD_DPAD_DOWN) b |= PAD_DOWN;
-    if (w & XINPUT_GAMEPAD_DPAD_LEFT) b |= PAD_LEFT;
-    if (w & XINPUT_GAMEPAD_DPAD_RIGHT) b |= PAD_RIGHT;
-    if (w & XINPUT_GAMEPAD_START) b |= PAD_START;
-    if (w & XINPUT_GAMEPAD_BACK) b |= PAD_SELECT;
-    if (w & XINPUT_GAMEPAD_LEFT_THUMB) b |= PAD_L3;
-    if (w & XINPUT_GAMEPAD_RIGHT_THUMB) b |= PAD_R3;
-    if (w & XINPUT_GAMEPAD_LEFT_SHOULDER) b |= PAD_L1;
-    if (w & XINPUT_GAMEPAD_RIGHT_SHOULDER) b |= PAD_R1;
-    if (w & XINPUT_GAMEPAD_A) b |= PAD_CROSS;
-    if (w & XINPUT_GAMEPAD_B) b |= PAD_CIRCLE;
-    if (w & XINPUT_GAMEPAD_X) b |= PAD_SQUARE;
-    if (w & XINPUT_GAMEPAD_Y) b |= PAD_TRIANGLE;
-    if (s.Gamepad.bLeftTrigger > 64) b |= PAD_L2;
-    if (s.Gamepad.bRightTrigger > 64) b |= PAD_R2;
-    sticks[0] = axis(s.Gamepad.sThumbRX, 0);
-    sticks[1] = axis(s.Gamepad.sThumbRY, 1);
-    sticks[2] = axis(s.Gamepad.sThumbLX, 0);
-    sticks[3] = axis(s.Gamepad.sThumbLY, 1);
-    return b;
+}
+
+/* A player's sticks. A direction that was given something to do does only that. */
+static void read_sticks(int player, int c, u_char out[4])
+{
+    int i;
+
+    memcpy(out, sticks[c], 4);
+    for (i = 0; i < num_binds; i++)
+    {
+        int in = binds[i].input - PAD_INPUT(c);
+
+        if (binds[i].player != player || in < JOY_LS_UP || in >= JOY_INPUTS)
+        {
+            continue;
+        }
+        switch (in)
+        {
+            case JOY_RS_LEFT: case JOY_RS_RIGHT: out[0] = 128; break;
+            case JOY_RS_UP: case JOY_RS_DOWN: out[1] = 128; break;
+            case JOY_LS_LEFT: case JOY_LS_RIGHT: out[2] = 128; break;
+            default: out[3] = 128; break;
+        }
+    }
+}
+
+/* The PS1 buttons that a player's inputs are. */
+static unsigned bound_buttons(int player)
+{
+    unsigned bits = 0;
+    int i;
+
+    for (i = 0; i < num_binds; i++)
+    {
+        int in = binds[i].input, a = binds[i].action;
+
+        if (binds[i].player != player || a >= ACT_BUTTONS || !(held[in] || quick[in] > 0))
+        {
+            continue;
+        }
+        /* the mouse flies the Prowler: only the arrow keys do too */
+        if (a <= ACT_RIGHT && in < KEY_INPUTS && !(in >= VK_LEFT && in <= VK_DOWN) && player == mouse_port &&
+            psx_pad_steering())
+        {
+            continue;
+        }
+        bits |= button_bits[a];
+    }
+    if (holds(player, ACT_JUMP, 0))
+    {
+        bits |= PAD_CROSS;
+    }
+    if (holds(player, ACT_TURBO, 0))
+    {
+        bits |= PAD_SQUARE;
+    }
+    if (player == escape_port && held[VK_ESCAPE])
+    {
+        bits |= PAD_TRIANGLE;
+    }
+    return bits;
 }
 
 /* Scripted input for testing: ROGUETRIP_INPUT="900+10=START,1500+5=CROSS"
@@ -461,7 +562,7 @@ static unsigned char act_align[2][6] = {{0, 1, 255, 255, 255, 255}, {0, 1, 255, 
 
 /* Motor 0 is the DualShock's small one (on or off), motor 1 the large one
  * (its speed): XInput's right and left motors. */
-static void vibrate(int port)
+static void vibrate(int port, int controller)
 {
     static WORD was[2][2];
     XINPUT_VIBRATION v = {0, 0};
@@ -482,7 +583,7 @@ static void vibrate(int port)
     {
         was[port][0] = v.wLeftMotorSpeed;
         was[port][1] = v.wRightMotorSpeed;
-        XInputSetState(port, &v);
+        XInputSetState(controller, &v);
     }
 }
 
@@ -504,73 +605,55 @@ int PadSetActAlign(int port, unsigned char *data)
 /* Hardware thread, each vertical blank. */
 void psx_pad_vblank(void)
 {
-    static int absent[2]; /* asking for a missing controller is slow: not at every blank */
-    int keyboard;         /* the port the keyboard is on, from 1 */
-    unsigned mouse = 0;
     int port, i;
 
     if (!pad_started)
     {
         return;
     }
-    keyboard = keyboard_port() + 1;
-    for (i = 0; i < 2; i++)
-    {
-        if (mouse_down[i] || mouse_left[i] > 0)
-        {
-            mouse |= mouse_bit[i];
-        }
-        if (mouse_left[i] > 0)
-        {
-            mouse_left[i]--;
-        }
-    }
+    read_controllers();
     for (port = 0; port < 2; port++)
     {
         u_char *b = pad_buf[port];
-        u_char sticks[4];
-        unsigned bits = 0;
-        int connected = 0, plugged = port == 0 || port == keyboard - 1;
+        int c = setup.controller[port] - 1;
+        int there = c >= 0 && connected[c], plugged = port == 0 || has_keys[port];
+        unsigned bits;
 
         if (b == NULL)
         {
             continue;
         }
-        if (absent[port] == 0 || --absent[port] == 0)
+        if (there)
         {
-            bits = xinput_buttons(port, &connected, sticks);
-            if (!connected)
-            {
-                absent[port] = 120;
-            }
+            vibrate(port, c);
         }
-        if (connected)
-        {
-            vibrate(port);
-        }
-        b[1] = connected ? 0x73 : 0x41;
-        bits |= scripted_buttons(port, &plugged);
-        if (port == keyboard - 1)
-        {
-            bits |= keys | mouse | (psx_pad_steering() ? 0 : wasd) | (JUMP.button ? JUMP.bit : 0) | (TURBO.button ? TURBO.bit : 0);
-        }
-        if (!connected && !plugged)
+        b[1] = there ? 0x73 : 0x41;
+        bits = bound_buttons(port) | scripted_buttons(port, &plugged);
+        if (!there && !plugged)
         {
             b[0] = 0xFF;
             continue;
         }
-        if (connected)
+        if (there)
         {
-            memcpy(&b[4], sticks, 4);
+            read_sticks(port, c, &b[4]);
         }
         b[2] = (u_char)~bits;
         b[3] = (u_char)(~bits >> 8);
         b[0] = 0x00;
     }
+    for (i = 0; i < INPUTS; i++)
+    {
+        if (quick[i] > 0)
+        {
+            quick[i]--;
+        }
+    }
 }
 
 void PadInitDirect(unsigned char *pad1, unsigned char *pad2)
 {
+    load_binds();
     pad_buf[0] = pad1;
     pad_buf[1] = pad2;
     pad1[0] = pad2[0] = 0xFF;

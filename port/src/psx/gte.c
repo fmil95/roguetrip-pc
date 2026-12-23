@@ -136,7 +136,7 @@ static int32_t lim_ir0(int64_t v)
     return (int32_t)v;
 }
 
-static void mac0_check(int64_t v)
+static __forceinline void mac0_check(int64_t v)
 {
     if (v > 0x7FFFFFFFLL)
     {
@@ -202,7 +202,7 @@ static void push_sz(uint16_t z)
     g.sz[3] = z;
 }
 
-static void push_sxy(int32_t x, int32_t y)
+static __forceinline void push_sxy(int32_t x, int32_t y)
 {
     g.sxy[0][0] = g.sxy[1][0];
     g.sxy[0][1] = g.sxy[1][1];
@@ -227,7 +227,10 @@ static void push_color(void)
 
 /* ---- operations ----------------------------------------------------------------- */
 
-static void set_mac_ir(int64_t m1, int64_t m2, int64_t m3, int sh, int lm)
+/* two 16-bit values: their product fits in 32 bits, which is much faster in a 32-bit program */
+#define MUL(a, b) (int64_t)((int32_t)(a) * (int32_t)(b))
+
+static __forceinline void set_mac_ir(int64_t m1, int64_t m2, int64_t m3, int sh, int lm)
 {
     g.mac[1] = (int32_t)(mac_check(1, m1) >> sh);
     g.mac[2] = (int32_t)(mac_check(2, m2) >> sh);
@@ -237,13 +240,13 @@ static void set_mac_ir(int64_t m1, int64_t m2, int64_t m3, int sh, int lm)
     g.ir[3] = lim_ir(3, g.mac[3], lm);
 }
 
-static void rtp(int i, int sf, int last)
+static __forceinline void rtp(int i, int sf, int last)
 {
     int sh = sf ? 12 : 0;
-    int64_t x = g.v[i][0], y = g.v[i][1], z = g.v[i][2];
-    int64_t m1 = ((int64_t)g.tr[0] << 12) + g.rt[0][0] * x + g.rt[0][1] * y + g.rt[0][2] * z;
-    int64_t m2 = ((int64_t)g.tr[1] << 12) + g.rt[1][0] * x + g.rt[1][1] * y + g.rt[1][2] * z;
-    int64_t m3 = ((int64_t)g.tr[2] << 12) + g.rt[2][0] * x + g.rt[2][1] * y + g.rt[2][2] * z;
+    int32_t x = g.v[i][0], y = g.v[i][1], z = g.v[i][2];
+    int64_t m1 = ((int64_t)g.tr[0] << 12) + MUL(g.rt[0][0], x) + MUL(g.rt[0][1], y) + MUL(g.rt[0][2], z);
+    int64_t m2 = ((int64_t)g.tr[1] << 12) + MUL(g.rt[1][0], x) + MUL(g.rt[1][1], y) + MUL(g.rt[1][2], z);
+    int64_t m3 = ((int64_t)g.tr[2] << 12) + MUL(g.rt[2][0], x) + MUL(g.rt[2][1], y) + MUL(g.rt[2][2], z);
     uint32_t div;
     int64_t sxv, syv;
 
@@ -291,7 +294,8 @@ static void mvmva(int sf, int mx, int vi, int cv, int lm)
     int sh = sf ? 12 : 0;
     int16_t (*m)[3];
     int16_t garbage[3][3];
-    int64_t vx, vy, vz, t[3] = {0, 0, 0};
+    int32_t vx, vy, vz;
+    int64_t t[3] = {0, 0, 0};
 
     switch (mx)
     {
@@ -327,14 +331,15 @@ static void mvmva(int sf, int mx, int vi, int cv, int lm)
             /* the far-colour vector is broken in hardware: only the last
              * column takes part */
             t[0] = (int64_t)g.fc[0] << 12; t[1] = (int64_t)g.fc[1] << 12; t[2] = (int64_t)g.fc[2] << 12;
-            set_mac_ir(m[0][1] * vy + m[0][2] * vz, m[1][1] * vy + m[1][2] * vz, m[2][1] * vy + m[2][2] * vz,
+            set_mac_ir(MUL(m[0][1], vy) + MUL(m[0][2], vz), MUL(m[1][1], vy) + MUL(m[1][2], vz), MUL(m[2][1], vy) + MUL(m[2][2], vz),
                        sh, lm);
             return;
         default:
             break;
     }
-    set_mac_ir(t[0] + m[0][0] * vx + m[0][1] * vy + m[0][2] * vz, t[1] + m[1][0] * vx + m[1][1] * vy + m[1][2] * vz,
-               t[2] + m[2][0] * vx + m[2][1] * vy + m[2][2] * vz, sh, lm);
+    set_mac_ir(t[0] + MUL(m[0][0], vx) + MUL(m[0][1], vy) + MUL(m[0][2], vz),
+               t[1] + MUL(m[1][0], vx) + MUL(m[1][1], vy) + MUL(m[1][2], vz),
+               t[2] + MUL(m[2][0], vx) + MUL(m[2][1], vy) + MUL(m[2][2], vz), sh, lm);
 }
 
 /* Light the normal V[vi] into IR1..3 (local light, then light colour). */
@@ -402,7 +407,7 @@ void psx_gte_op(unsigned long cmd)
                          (int64_t)g.sxy[1][0] * g.sxy[0][1] - (int64_t)g.sxy[2][0] * g.sxy[1][1];
             mac0_check(m0);
             g.mac[0] = (int32_t)m0;
-            if (g.exact[0].ok && g.exact[1].ok && g.exact[2].ok)
+            if (psx_exact_draw && g.exact[0].ok && g.exact[1].ok && g.exact[2].ok)
             {
                 /* which way it faces, from where it really is */
                 const PsxExact *a = &g.exact[0], *b = &g.exact[1], *c = &g.exact[2];
@@ -890,6 +895,13 @@ void psx_exact_ldtr(const void *m, const void *v)
     {
         g.tr_rest[i] = (int)rest[i];
     }
+}
+
+void psx_exact_addtr(float x, float y, float z)
+{
+    g.tr_rest[0] += (int)x;
+    g.tr_rest[1] += (int)y;
+    g.tr_rest[2] += (int)z;
 }
 
 void psx_exact_ldsxy3(const void *a, const void *b, const void *c)

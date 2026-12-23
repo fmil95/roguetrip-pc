@@ -128,7 +128,9 @@ extern int psx_opt_pillarbox; /* pillarbox=: 1 keeps 4:3 with bars, 0 stretches 
 extern int psx_opt_dither;    /* dither=: 0 turns off the PS1's dithering of shaded polygons */
 extern int psx_opt_bilinear;  /* scaling=: 1 (bilinear) smooths the picture as it is scaled to the window */
 extern int psx_opt_filter;    /* filter=: 1 (bilinear) smooths textures (hardware renderer) */
-extern int psx_exact_on;      /* stable_geometry=: 1 draws polygons from exact positions, with their depth (exact.c) */
+extern int psx_exact_on;      /* the exact positions of vertices are kept, with their depth (exact.c) */
+extern int psx_fps60;         /* fps_limit=60: pictures between the game's steps (tween.cpp) */
+extern int psx_exact_draw;    /* stable_geometry=: 1 draws polygons from them */
 void psx_exact_frame(void);
 void psx_quit(void); /* closes the game */
 extern int psx_opt_antialias; /* antialias=: 0, 2, 4 or 8 samples a pixel (hardware renderer) */
@@ -136,6 +138,7 @@ extern int psx_opt_vsync;     /* vsync=: 1 waits for the monitor's refresh (hard
 /* Where in a window of cw x ch a frame of w x h goes (platform.c). */
 void psx_fit(int cw, int ch, int w, int h, int *vx, int *vy, int *vw, int *vh);
 int render_is_hardware(void);
+void render_list(int on); /* around the drawing of a list of primitives */
 void render_fill(int x, int y, int w, int h, uint16_t color);
 void render_triangle(const GpuState *st, const GpuVertex *v0, const GpuVertex *v1, const GpuVertex *v2);
 void render_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c);
@@ -163,6 +166,7 @@ void soft_scanout(uint32_t *dst, int dst_pitch, int x, int y, int w, int h, int 
 void render_convert(const uint16_t *vram, uint32_t *dst, int dst_pitch, int x, int y, int w, int h, int rgb24);
 
 int d3d_init(int scale);
+void d3d_list(int on); /* the game thread draws a list of primitives */
 void d3d_fill(int x, int y, int w, int h, uint16_t color);
 void d3d_triangle(const GpuState *st, const GpuVertex *v0, const GpuVertex *v1, const GpuVertex *v2);
 void d3d_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c);
@@ -176,6 +180,13 @@ void d3d_present(void *hwnd, int on, int x, int y, int w, int h, int rgb24);
 /* ---- libgpu.c: what the window shows ----------------------------------- */
 /* Fills `dst` (up to 1024x512) with the displayed area; returns 0 when the
  * display is off. */
+/* behind.c: a picture drawn on its own thread */
+void psx_behind_start(void);
+int psx_behind_thread(void);  /* is this it? */
+int psx_drawing_behind(void); /* is it drawing, for any other thread? */
+int psx_put_off(const short *r, int x, int y); /* a MoveImage for after the picture; 0: now */
+void psx_draw_behind(void);   /* libgpu.c: what it does */
+void psx_move_behind(const short *r, int x, int y);
 int psx_gpu_scanout(uint32_t *dst, int *w, int *h);
 /* The display area in VRAM; returns 0 when the display is off. */
 int psx_gpu_display(int *x, int *y, int *w, int *h, int *rgb24);
@@ -185,7 +196,8 @@ void psx_audio_start(void);
 
 /* ---- pad.c --------------------------------------------------------------- */
 void psx_pad_key(int vk, int down);
-void psx_pad_mouse(int button, int down); /* 0 left, 1 right */
+void psx_pad_mouse(int button, int down); /* VK_LBUTTON and so on */
+const char *psx_ini_path(void); /* roguetrip.ini */
 void psx_pad_wheel(int notches);
 void psx_pad_move(int x, int y);
 int psx_pad_steering(void); /* is the mouse flying a Prowler? */

@@ -64,10 +64,13 @@ add_library(psx SHARED
     ${PORT}/src/psx/vsync.c
     ${PORT}/src/psx/gte.c
     ${PORT}/src/psx/exact.c
+    ${PORT}/src/psx/move.c
+    ${PORT}/src/psx/behind.c
     ${PORT}/src/psx/libgte.c
     ${PORT}/src/psx/cd.c
     ${PORT}/src/psx/mdec.c
     ${PORT}/src/psx/pad.c
+    ${PORT}/src/psx/binds.c
     ${PORT}/src/psx/libsnd.c
     ${PORT}/src/psx/spu.c
     ${PORT}/src/psx/audio_out.c
@@ -76,7 +79,7 @@ add_library(psx SHARED
     ${PORT}/src/psx/comb.c
     ${PORT}/src/psx/libc.c
 )
-target_compile_options(psx PRIVATE /W3)
+target_compile_options(psx PRIVATE /W3 $<$<CONFIG:Release>:/GS->)
 target_include_directories(psx PUBLIC ${PORT}/include)
 target_compile_definitions(psx PRIVATE PSX_BUILDING_DLL PSX_BUILD="$<CONFIG>")
 target_link_libraries(psx PRIVATE user32 gdi32 winmm xinput dbghelp d3d11 dxgi d3dcompiler dxguid psapi)
@@ -106,9 +109,9 @@ add_custom_command(
 add_custom_target(overlay_names DEPENDS ${GEN}/overlay.stamp)
 
 # the game's code
-add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS})
+add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp)
 add_dependencies(game overlay_names)
-target_include_directories(game PRIVATE ${PORT}/include/game ${PORT}/include ${DECOMP}/include)
+target_include_directories(game PRIVATE ${PORT}/include/game ${PORT}/include ${DECOMP}/include ${DECOMP}/src/main)
 target_compile_definitions(game PRIVATE PLATFORM_PC NON_MATCHING main=game_main)
 target_compile_options(game PRIVATE
     /FI${PORT}/include/rt_pc.h
@@ -136,8 +139,8 @@ set_target_properties(psx roguetrip PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT roguetrip)
 
 # picks the video settings and the disc image, and starts the game
-add_executable(launcher WIN32 ${PORT}/src/launcher/main.c)
-target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 user32)
+add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c ${PORT}/src/psx/binds.c)
+target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 user32 xinput)
 target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS)
 set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 

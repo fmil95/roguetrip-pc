@@ -78,9 +78,25 @@ int rt_skip_intros(void)
     return psx_setting("skip_intros", 0);
 }
 
+int rt_fps_limit(void)
+{
+    static int limit;
+
+    if (limit == 0)
+    {
+        limit = psx_setting("fps_limit", 20) >= 60 ? 60 : 20;
+    }
+    return limit;
+}
+
 int rt_credits_music(void)
 {
     return psx_setting("credits_music", 1) != 0;
+}
+
+int rt_minimap_upgraders(void)
+{
+    return psx_setting("minimap_upgraders", 1) != 0;
 }
 
 int rt_start_car(void)

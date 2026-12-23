@@ -31,7 +31,7 @@ static double disp_switch_time;
  * vertical blank (VSync), so it has drawn what it meant to: show it. */
 void psx_gpu_frame_drawn(void)
 {
-    if (disp_switch_pending)
+    if (disp_switch_pending && !psx_drawing_behind())
     {
         disp_switch_pending = 0;
         psx_display_switched();
@@ -188,8 +188,8 @@ static int cmd_polygon(const uint32_t *w)
     }
     /* all of it exact or none of it: a mix would tear. The size limit is the
      * GPU's own, for corners the GTE cut to its range; exact ones are not. */
-    s.exact = exact == n;
-    if (psx_trace_on && psx_exact_on)
+    s.exact = exact == n && psx_exact_draw;
+    if (psx_trace_on && psx_exact_draw)
     {
         trace_count(s.exact ? TR_EXACT : TR_ROUNDED, 1);
     }
@@ -403,6 +403,7 @@ void DrawPrim(void *p)
 {
     P_TAG *t = (P_TAG *)p;
 
+    psx_draw_finish();
     run_commands((const uint32_t *)p + 1, t->len);
 }
 
@@ -412,10 +413,12 @@ void DrawOTag(u_long *p)
     P_TAG *t = (P_TAG *)p;
     int guard = 0;
 
+    psx_draw_finish();
     if (psx_trace_on)
     {
         trace_frame();
     }
+    render_list(1);
     while (t != NULL)
     {
         if (t->len != 0)
@@ -433,6 +436,7 @@ void DrawOTag(u_long *p)
             break;
         }
     }
+    render_list(0);
     drawsync_pending = 1;
     psx_gpu_frame_drawn();
 }
@@ -474,6 +478,7 @@ static DRAWENV cur_draw;
 
 DRAWENV *PutDrawEnv(DRAWENV *env)
 {
+    psx_draw_finish();
     cur_draw = *env;
     st.clip_x0 = env->clip.x;
     st.clip_y0 = env->clip.y;
@@ -503,10 +508,14 @@ DRAWENV *GetDrawEnv(DRAWENV *env)
 
 DISPENV *PutDispEnv(DISPENV *env)
 {
+    psx_draw_finish();
     disp = *env;
     disp_switch_time = psx_time();
     disp_switch_pending = 1;
-    psx_exact_frame(); /* shown after the frame's drawing (DrawOTag) */
+    if (!psx_behind_thread())
+    {
+        psx_exact_frame(); /* shown after the frame's drawing (DrawOTag) */
+    }
     if (psx_trace_on)
     {
         psx_disp_time = psx_time();
@@ -622,10 +631,45 @@ int DrawSync(int mode)
     return 0;
 }
 
+/* ---- drawing while the game goes on (behind.c) ---------------------------------- */
+
+static struct
+{
+    DRAWENV draw;
+    DISPENV disp;
+    u_long *ot;
+} behind;
+
+void psx_draw_behind(void)
+{
+    PutDrawEnv(&behind.draw);
+    PutDispEnv(&behind.disp);
+    DrawOTag(behind.ot);
+}
+
+void psx_move_behind(const short *r, int x, int y)
+{
+    MoveImage((RECT *)r, x, y);
+}
+
+void psx_show(void *draw, void *display, u_long *ot, int step)
+{
+    psx_draw_finish();
+    if (step)
+    {
+        psx_exact_frame();
+    }
+    behind.draw = *(DRAWENV *)draw;
+    behind.disp = *(DISPENV *)display;
+    behind.ot = ot;
+    psx_behind_start();
+}
+
 /* ---- VRAM transfers ------------------------------------------------------------ */
 
 int ClearImage(RECT *rect, u_char r, u_char g, u_char b)
 {
+    psx_draw_finish();
     render_fill(rect->x, rect->y, rect->w, rect->h, (uint16_t)((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)));
     drawsync_pending = 1;
     return 0;
@@ -638,6 +682,7 @@ int ClearImage2(RECT *rect, u_char r, u_char g, u_char b)
 
 int LoadImage(RECT *rect, u_long *p)
 {
+    psx_draw_finish();
     if (rect->w > 0 && rect->h > 0)
     {
         render_load(rect->x & 1023, rect->y & psx_vram_ymask, rect->w, rect->h, (const uint16_t *)p);
@@ -648,6 +693,7 @@ int LoadImage(RECT *rect, u_long *p)
 
 int StoreImage(RECT *rect, u_long *p)
 {
+    psx_draw_finish();
     if (rect->w > 0 && rect->h > 0)
     {
         render_store(rect->x & 1023, rect->y & psx_vram_ymask, rect->w, rect->h, (uint16_t *)p);
@@ -658,6 +704,10 @@ int StoreImage(RECT *rect, u_long *p)
 
 int MoveImage(RECT *rect, int x, int y)
 {
+    if (psx_put_off(&rect->x, x, y))
+    {
+        return 0;
+    }
     if (rect->w > 0 && rect->h > 0)
     {
         render_move(rect->x & 1023, rect->y & psx_vram_ymask, x & 1023, y & psx_vram_ymask, rect->w, rect->h);

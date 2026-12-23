@@ -36,7 +36,7 @@ PSXAPI int psx_setting(const char *key, int fallback);
 #define PSX_KEY_WEAPON_DOWN 8
 #define PSX_KEY_TURBO       16 /* as long as it is held */
 #define PSX_KEY_TURBO_START 32 /* it was just pressed */
-#define PSX_KEY_USE         64 /* E, as long as it is held (it is R1 too) */
+#define PSX_KEY_USE         64 /* upgrade a weapon, as long as it is held (E, which is R1 too) */
 #define PSX_KEY_USE_START   128 /* it was just pressed */
 PSXAPI unsigned int psx_shortcuts(int port);
 /* For each frame of the main menu: Escape twice closes the game. Whether it
@@ -69,6 +69,24 @@ PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 PSXAPI void psx_exact_ldtr(const void *m, const void *v);
 /* Whether the word at p has an exact position. */
 PSXAPI int psx_exact_has(const void *p);
+/* For the pictures between two of the game's steps (tween.cpp). To the
+ * translation loaded: a fraction of a unit, in 4096ths. */
+PSXAPI void psx_exact_addtr(float x, float y, float z);
+/* What the camera's move does to a place on the screen whose depth is known:
+ * m * (its place from the camera) + t. x, y and h: the projection's. */
+typedef struct PsxMove
+{
+    float m[3][3], t[3];
+    float x, y, h;
+} PsxMove;
+/* Copies a primitive's `len` words, moved (0: not), for a buffer dx, dy away. */
+PSXAPI void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
+/* PutDrawEnv, PutDispEnv and DrawOTag, on another thread: until the next call,
+ * or DrawOTag, the list must stay as it is. step: it is a step's own picture,
+ * and not one in between. */
+PSXAPI void psx_show(void *draw, void *display, unsigned long *ot, int step);
+/* Waits until what psx_show draws is done. */
+PSXAPI void psx_draw_finish(void);
 PSXAPI int psx_exact_enabled(void); /* is stable geometry on? */
 PSXAPI void psx_exact_move(PsxExact *e, unsigned int was, unsigned int now);
 /* The GTE's SXY register r (12 to 14) was read, or written. */

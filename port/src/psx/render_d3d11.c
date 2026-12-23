@@ -41,6 +41,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <emmintrin.h>
+
 #include "psx_internal.h"
 
 /* ---- shaders --------------------------------------------------------------------- */
@@ -837,6 +839,40 @@ static void need_texels(const GpuState *st, int u0, int u1, int v0, int v1)
     }
 }
 
+/* The game thread has the lock for a whole list of primitives: taking it for
+ * each triangle took longer than some of them. */
+static int drawing;
+
+void d3d_list(int on)
+{
+    if (on)
+    {
+        EnterCriticalSection(&lock);
+        drawing = 1;
+    }
+    else
+    {
+        drawing = 0;
+        LeaveCriticalSection(&lock);
+    }
+}
+
+static void take_lock(void)
+{
+    if (!drawing)
+    {
+        EnterCriticalSection(&lock);
+    }
+}
+
+static void give_lock(void)
+{
+    if (!drawing)
+    {
+        LeaveCriticalSection(&lock);
+    }
+}
+
 /* ---- primitives -------------------------------------------------------------------- */
 
 /* Room for `n` vertices drawn with `blend` inside st's draw area. */
@@ -947,6 +983,13 @@ static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
  * a unit, so that nothing shows between them. */
 #define GROW_UNIT 220.0 /* a unit's size on the screen at a depth of 1 */
 #define GROW_MAX 1.0   /* of the PS1's pixels */
+static double root(double v)
+{
+    __m128d r = _mm_set_sd(v);
+
+    return _mm_cvtsd_f64(_mm_sqrt_sd(r, r)); /* sqrt() is a call */
+}
+
 static void grow(Vtx *o)
 {
     double nx[3], ny[3], x[3], y[3];
@@ -963,7 +1006,7 @@ static void grow(Vtx *o)
         /* the edge from corner i to the next: which way is out */
         const Vtx *a = &o[i], *b = &o[(i + 1) % 3];
         double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
-        double len = sqrt(dx * dx + dy * dy);
+        double len = root(dx * dx + dy * dy);
 
         if (len < 1e-6)
         {
@@ -1096,7 +1139,7 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
     {
         return;
     }
-    EnterCriticalSection(&lock);
+    take_lock();
     if (st->textured)
     {
         need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->v, b->v, c->v));
@@ -1137,7 +1180,7 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
         }
         set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
     }
-    LeaveCriticalSection(&lock);
+    give_lock();
 }
 
 static void quad(const GpuState *st, int blend, int pass, float x0, float y0, float x1, float y1, const GpuVertex *col,
@@ -1460,7 +1503,7 @@ static int make_swap(HWND hwnd, int w, int h)
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         d.SampleDesc.Count = 1;
         d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = effects[i] == DXGI_SWAP_EFFECT_DISCARD ? 1 : 2;
+        d.BufferCount = effects[i] == DXGI_SWAP_EFFECT_DISCARD ? 1 : psx_fps60 ? 3 : 2;
         d.SwapEffect = effects[i];
         d.Scaling = DXGI_SCALING_STRETCH;
         hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)dev, hwnd, &d, NULL, NULL, &swap);
@@ -1470,10 +1513,11 @@ static int make_swap(HWND hwnd, int w, int h)
         IDXGIDevice1 *dxdev1 = NULL;
 
         IDXGIFactory2_MakeWindowAssociation(factory, hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
-        /* at most one frame queued for the screen, not three: less delay */
+        /* at most one frame queued for the screen, not three: less delay. With 60 a
+         * second one more, or each would often wait for the one before */
         if (SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice1, (void **)&dxdev1)))
         {
-            IDXGIDevice1_SetMaximumFrameLatency(dxdev1, 1);
+            IDXGIDevice1_SetMaximumFrameLatency(dxdev1, psx_fps60 ? 2 : 1);
             IDXGIDevice1_Release(dxdev1);
         }
     }
@@ -1493,26 +1537,75 @@ static int make_swap(HWND hwnd, int w, int h)
     return 1;
 }
 
-/* ROGUETRIP_HWSHOT=N: the window's picture at vblank N, as hwshot.bmp */
-static void save_back(void)
+/* ROGUETRIP_HWSHOT=N: the window's picture at vblank N, as hwshot.bmp. N+K:
+ * and the K shown after it, as hwshot1.bmp... They are written at the end, as
+ * that takes longer than a frame. */
+#define SHOTS 64
+static ID3D11Texture2D *shots[SHOTS];
+
+static void write_shot(int n)
 {
-    static int shot = -1;
-    ID3D11Texture2D *back = NULL, *copy = NULL;
+    ID3D11Texture2D *copy = shots[n];
     D3D11_TEXTURE2D_DESC d;
     D3D11_MAPPED_SUBRESOURCE m;
-    char path[MAX_PATH];
+    char path[MAX_PATH], number[12] = "";
+    BITMAPFILEHEADER fh;
+    BITMAPINFOHEADER ih;
     FILE *f;
+    UINT y;
 
-    if (shot < 0)
+    if (n > 0)
     {
-        shot = getenv("ROGUETRIP_HWSHOT") != NULL ? atoi(getenv("ROGUETRIP_HWSHOT")) : 0;
+        snprintf(number, sizeof(number), "%d", n);
     }
-    if (shot == 0 || psx_vblank_count < (uint32_t)shot)
+    snprintf(path, sizeof(path), "%shwshot%s.bmp", psx_base_dir(), number);
+    f = fopen(path, "wb");
+    if (f != NULL && SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m)))
     {
-        return;
+        ID3D11Texture2D_GetDesc(copy, &d);
+        memset(&fh, 0, sizeof(fh));
+        memset(&ih, 0, sizeof(ih));
+        fh.bfType = 0x4D42;
+        fh.bfOffBits = sizeof(fh) + sizeof(ih);
+        fh.bfSize = fh.bfOffBits + d.Width * d.Height * 4;
+        ih.biSize = sizeof(ih);
+        ih.biWidth = d.Width;
+        ih.biHeight = -(LONG)d.Height;
+        ih.biPlanes = 1;
+        ih.biBitCount = 32;
+        fwrite(&fh, sizeof(fh), 1, f);
+        fwrite(&ih, sizeof(ih), 1, f);
+        for (y = 0; y < d.Height; y++)
+        {
+            fwrite((const uint8_t *)m.pData + y * m.RowPitch, 4, d.Width, f);
+        }
+        ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
     }
-    shot = 0;
-    if (FAILED(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back)))
+    if (f != NULL)
+    {
+        fclose(f);
+    }
+    ID3D11Texture2D_Release(copy);
+}
+
+static void save_back(void)
+{
+    static int first = -1, more, taken;
+    ID3D11Texture2D *back = NULL;
+    D3D11_TEXTURE2D_DESC d;
+    int i;
+
+    if (first < 0)
+    {
+        first = 0;
+        if (getenv("ROGUETRIP_HWSHOT") != NULL)
+        {
+            sscanf(getenv("ROGUETRIP_HWSHOT"), "%d+%d", &first, &more);
+            more = more >= SHOTS ? SHOTS - 1 : more;
+        }
+    }
+    if (first == 0 || psx_vblank_count < (uint32_t)first ||
+        FAILED(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back)))
     {
         return;
     }
@@ -1521,42 +1614,21 @@ static void save_back(void)
     d.BindFlags = 0;
     d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     d.MiscFlags = 0;
-    if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &d, NULL, &copy)))
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(dev, &d, NULL, &shots[taken])))
     {
-        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)copy, (ID3D11Resource *)back);
-        snprintf(path, sizeof(path), "%shwshot.bmp", psx_base_dir());
-        f = fopen(path, "wb");
-        if (f != NULL && SUCCEEDED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m)))
-        {
-            BITMAPFILEHEADER fh;
-            BITMAPINFOHEADER ih;
-            UINT y;
-
-            memset(&fh, 0, sizeof(fh));
-            memset(&ih, 0, sizeof(ih));
-            fh.bfType = 0x4D42;
-            fh.bfOffBits = sizeof(fh) + sizeof(ih);
-            fh.bfSize = fh.bfOffBits + d.Width * d.Height * 4;
-            ih.biSize = sizeof(ih);
-            ih.biWidth = d.Width;
-            ih.biHeight = -(LONG)d.Height;
-            ih.biPlanes = 1;
-            ih.biBitCount = 32;
-            fwrite(&fh, sizeof(fh), 1, f);
-            fwrite(&ih, sizeof(ih), 1, f);
-            for (y = 0; y < d.Height; y++)
-            {
-                fwrite((const uint8_t *)m.pData + y * m.RowPitch, 4, d.Width, f);
-            }
-            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
-        }
-        if (f != NULL)
-        {
-            fclose(f);
-        }
-        ID3D11Texture2D_Release(copy);
+        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)shots[taken], (ID3D11Resource *)back);
+        psx_log("shot %d at %.1f ms\n", taken, psx_time() * 1000);
+        taken++;
     }
     ID3D11Texture2D_Release(back);
+    if (more-- == 0)
+    {
+        for (i = 0; i < taken; i++)
+        {
+            write_shot(i);
+        }
+        first = 0;
+    }
 }
 
 void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
