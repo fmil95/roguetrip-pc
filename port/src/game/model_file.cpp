@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "rt_native.h"
+#include "rt_pickups.h"
 
 #define FILE_ADDRESS 0x800201D0u
 #define FILE_MAGIC   0x50535844u
@@ -119,8 +120,8 @@ extern "C" void rt_model_relocate(void *file)
     uint32_t *f = (uint32_t *)file;
     uint32_t *list;
     unsigned nodes = 0;
-    static uint32_t *frames[256];
-    int frames_count = 0, money = 0;
+    static uint32_t *frames[256], *pickups[256];
+    int frames_count = 0, pickups_count = 0, money = 0;
 
     if (f[0] != FILE_MAGIC)
     {
@@ -145,6 +146,10 @@ extern "C" void rt_model_relocate(void *file)
         }
         seen[at / 4] = 1;
         nodes++;
+        if ((n[0] & 0xFFFF) >> 4 >= 400 && (n[0] & 0xFFFF) >> 4 < 419 && pickups_count < 256)
+        {
+            pickups[pickups_count++] = n;
+        }
         count = n[0] >> 24 & 0x7F;
         switch (n[0] & 0xF)
         {
@@ -216,6 +221,12 @@ extern "C" void rt_model_relocate(void *file)
             money += fix_money(frames[i]);
         }
     }
-    psx_log("model file: %u nodes, %d grid pointers, %d money pickups fixed\n", nodes, grids, money);
+    rt_stinger_new_file();
+    for (int i = 0; i < pickups_count; i++)
+    {
+        rt_stinger_node(pickups[i]);
+    }
+    psx_log("model file: %u nodes, %d grid pointers, %d money pickups fixed, %d Stinger darts turn\n", nodes, grids, money,
+            rt_stinger_darts());
     grids = 0;
 }

@@ -129,6 +129,9 @@ are at its edge, as the cars are.
 16 pictures of the turning money could only be seen from one side, so from others
 the money was gone for a moment at each turn.
 
+**Animate Stinger pickup** makes the Stinger's three darts turn, as the other pickups
+do. In the original they stand still.
+
 ## How it is made
 
 | | |

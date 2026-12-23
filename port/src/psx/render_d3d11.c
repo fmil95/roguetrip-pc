@@ -34,7 +34,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
 #include <d3dcompiler.h>
 #include <math.h>
 #include <stdio.h>
@@ -397,6 +397,7 @@ static ID3D11PixelShader *ps_prim, *ps_upload, *ps_move, *ps_fill, *ps_encode, *
 static ID3D11BlendState *blend_states[BLEND_COUNT];
 static ID3D11RasterizerState *raster;
 static IDXGISwapChain1 *swap;
+static HANDLE swap_room; /* set for each picture that there is room for in the queue to the screen; or NULL */
 static HWND swap_hwnd;
 static int swap_w, swap_h;
 
@@ -1479,6 +1480,35 @@ static int make_back(void)
     return SUCCEEDED(hr);
 }
 
+/* Whether the swap chain says when the screen can take one more picture (Windows 8.1). Present waits
+ * for that by itself, but with the lock held, and the game cannot draw meanwhile. */
+#define SWAP_FLAGS (swap_room != NULL ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0)
+
+static void ask_for_room(void)
+{
+    IDXGISwapChain2 *swap2 = NULL;
+
+    if (SUCCEEDED(IDXGISwapChain1_QueryInterface(swap, &IID_IDXGISwapChain2, (void **)&swap2)))
+    {
+        if (SUCCEEDED(IDXGISwapChain2_SetMaximumFrameLatency(swap2, 2)))
+        {
+            swap_room = IDXGISwapChain2_GetFrameLatencyWaitableObject(swap2);
+        }
+        IDXGISwapChain2_Release(swap2);
+    }
+}
+
+static void release_swap(void)
+{
+    if (swap_room != NULL)
+    {
+        CloseHandle(swap_room);
+        swap_room = NULL;
+    }
+    IDXGISwapChain1_Release(swap);
+    swap = NULL;
+}
+
 static int make_swap(HWND hwnd, int w, int h)
 {
     static const DXGI_SWAP_EFFECT effects[] = {DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
@@ -1488,7 +1518,7 @@ static int make_swap(HWND hwnd, int w, int h)
     IDXGIFactory2 *factory = NULL;
     DXGI_SWAP_CHAIN_DESC1 d;
     HRESULT hr = E_FAIL;
-    int i;
+    int i, flip, room = 0;
 
     if (FAILED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&dxdev)))
     {
@@ -1505,16 +1535,20 @@ static int make_swap(HWND hwnd, int w, int h)
         psx_log("d3d11: no DXGI 1.2 factory\n");
         return 0;
     }
-    for (i = 0; i < 3 && FAILED(hr); i++)
+    /* each effect with room asked for, then without; the last has no such thing */
+    for (i = 0; i < 5 && FAILED(hr); i++)
     {
+        flip = i < 4;
+        room = flip && !(i & 1);
         memset(&d, 0, sizeof(d));
         d.Width = w;
         d.Height = h;
         d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         d.SampleDesc.Count = 1;
         d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        d.BufferCount = effects[i] == DXGI_SWAP_EFFECT_DISCARD ? 1 : psx_fps60 ? 3 : 2;
-        d.SwapEffect = effects[i];
+        d.BufferCount = !flip ? 1 : psx_fps60 || room ? 3 : 2;
+        d.SwapEffect = effects[i / 2];
+        d.Flags = room ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
         d.Scaling = DXGI_SCALING_STRETCH;
         hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)dev, hwnd, &d, NULL, NULL, &swap);
     }
@@ -1525,7 +1559,11 @@ static int make_swap(HWND hwnd, int w, int h)
         IDXGIFactory2_MakeWindowAssociation(factory, hwnd, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
         /* at most one frame queued for the screen, not three: less delay. With 60 a
          * second one more, or each would often wait for the one before */
-        if (SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice1, (void **)&dxdev1)))
+        if (room)
+        {
+            ask_for_room();
+        }
+        else if (SUCCEEDED(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice1, (void **)&dxdev1)))
         {
             IDXGIDevice1_SetMaximumFrameLatency(dxdev1, psx_fps60 ? 2 : 1);
             IDXGIDevice1_Release(dxdev1);
@@ -1654,13 +1692,24 @@ void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
     }
     cw = rc.right;
     ch = rc.bottom;
+    if (swap != NULL && swap_hwnd == hwnd && swap_room != NULL && psx_opt_vsync)
+    {
+        static int late;
+
+        /* The queue is full after the game or the screen was held up, and at 60 a second on both sides it would
+         * stay so. This picture is left out instead. Not many in a row, if Windows should not say when. */
+        if (WaitForSingleObject(swap_room, 0) != WAIT_OBJECT_0 && ++late < 8)
+        {
+            return;
+        }
+        late = 0;
+    }
     EnterCriticalSection(&lock);
     flush();
     if (swap != NULL && swap_hwnd != hwnd)
     {
         release_back();
-        IDXGISwapChain1_Release(swap);
-        swap = NULL;
+        release_swap();
     }
     if (swap == NULL)
     {
@@ -1673,7 +1722,7 @@ void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
     else if (cw != swap_w || ch != swap_h)
     {
         release_back();
-        if (FAILED(IDXGISwapChain1_ResizeBuffers(swap, 0, cw, ch, DXGI_FORMAT_UNKNOWN, 0)) || !make_back())
+        if (FAILED(IDXGISwapChain1_ResizeBuffers(swap, 0, cw, ch, DXGI_FORMAT_UNKNOWN, SWAP_FLAGS)) || !make_back())
         {
             LeaveCriticalSection(&lock);
             return;

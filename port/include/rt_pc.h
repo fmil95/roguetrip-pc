@@ -55,6 +55,8 @@ int rt_credits_music(void);
 /* minimap_upgraders= in roguetrip.ini: the places for repairs and weapon upgrades, on the radar (upgraders.cpp). */
 int rt_minimap_upgraders(void);
 void rtUpgradersNewLevel(void);
+/* The Stinger pickup turns (stinger.cpp): a step of the game, that took `ticks` */
+void rtStingerStep(int ticks);
 /* Hud is main.h's */
 void rtUpgradersDraw(void *h, unsigned long *ot, int view, int buf, int y);
 /* Hor+ (platform.c): the width of a level's 3D view, 320 without it, and

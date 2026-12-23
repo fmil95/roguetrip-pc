@@ -128,7 +128,7 @@ add_executable(roguetrip WIN32
     ${PORT}/src/game/main.cpp
     ${PORT}/src/game/overlay_glue.cpp
     ${PORT}/src/game/sdk_names.cpp
-    ${PORT}/src/game/model_file.cpp
+    ${PORT}/src/game/model_file.cpp ${PORT}/src/game/stinger.cpp
     ${GEN}/overlay_calls.asm
     $<TARGET_OBJECTS:game>)
 add_dependencies(roguetrip overlay_names)
