@@ -461,6 +461,8 @@ u_long *ClearOTagR(u_long *ot, int n)
     return ot;
 }
 
+#define LIST_AHEAD 8
+
 void DrawPrim(void *p)
 {
     P_TAG *t = (P_TAG *)p;
@@ -472,8 +474,8 @@ void DrawPrim(void *p)
 
 void DrawOTag(u_long *p)
 {
-    P_TAG *t = (P_TAG *)p;
-    int guard = 0;
+    P_TAG *t = (P_TAG *)p, *ahead = t;
+    int guard = 0, near_by = 0; /* how far on `ahead` is */
 
     psx_draw_finish();
     if (psx_trace_on)
@@ -483,15 +485,20 @@ void DrawOTag(u_long *p)
     render_list(1);
     while (t != NULL)
     {
-        /* the list goes all over memory: the next one is fetched while this one is drawn */
-        if (t->addr != PSX_PRIM_END)
+        /* The list goes all over memory: what is some primitives further on is fetched while this one
+         * is drawn. One ahead is too late for the exact corners. */
+        while (ahead != NULL && near_by < LIST_AHEAD)
         {
-            const char *next = (const char *)(psx_prim_base + t->addr);
-
-            _mm_prefetch(next, _MM_HINT_T0);
-            _mm_prefetch(next + 60, _MM_HINT_T0);
-            psx_exact_soon(next);
+            ahead = ahead->addr != PSX_PRIM_END ? (P_TAG *)nextPrim(ahead) : NULL;
+            if (ahead != NULL)
+            {
+                _mm_prefetch((const char *)ahead, _MM_HINT_T0);
+                _mm_prefetch((const char *)ahead + 60, _MM_HINT_T0);
+                psx_exact_soon(ahead);
+                near_by++;
+            }
         }
+        near_by--;
         if (t->len != 0)
         {
             run_commands((const uint32_t *)t + 1, t->len);
