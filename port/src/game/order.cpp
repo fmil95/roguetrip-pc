@@ -187,6 +187,41 @@ int rtFixed(void)
     return D_801B3960.level == 2 ? PSX_EXACT_FIXED : 0;
 }
 
+/* The Maul: from afar a stretch of road is one flat piece, drawn first of all, as the sky is, and with no
+ * depth. The underpass below it, which is drawn from outside too (REC_OTHER_SIDE), was then on top of the
+ * road. With a depth the road hides it. */
+#define FAR_GROUND 1533 /* PolyModel.otz of these */
+int rtFarGround(const void *of)
+{
+    const PolyModel *model = (const PolyModel *)of;
+    const u32 *poly = model->polys;
+    int i, z = 0;
+
+    if (model->otz != FAR_GROUND || D_801B3960.level != 2)
+    {
+        return 0;
+    }
+    for (i = 0; i < model->numPolys; i++, poly += PRIM_NEXT(poly[0]))
+    {
+        int four = poly[0] & 1, k;
+        int at[4] = {four ? (s16)poly[1] : (u16)poly[1], (s32)poly[1] >> 16, (s16)poly[2], (s32)poly[2] >> 16};
+
+        if (four && PRIM_KIND(poly[0]) != KIND_QUAD)
+        {
+            return 0;
+        }
+        z = i == 0 ? model->verts[at[0]].vz : z;
+        for (k = 0; k < 3 + four; k++)
+        {
+            if (model->verts[at[k]].vz != z)
+            {
+                return 0; /* the banks of the pool */
+            }
+        }
+    }
+    return 1;
+}
+
 /* Where in the ordering table the model's polygon `at` goes, instead of otz. */
 int rtOrder(int at, int otz)
 {
