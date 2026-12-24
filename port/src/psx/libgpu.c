@@ -437,7 +437,7 @@ void DrawOTag(u_long *p)
         {
             break;
         }
-        t = (P_TAG *)(psx_prim_base + t->addr);
+        t = (P_TAG *)nextPrim(t);
         if (++guard > 0x100000)
         {
             psx_log("DrawOTag: runaway list\n");

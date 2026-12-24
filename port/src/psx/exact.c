@@ -24,9 +24,9 @@ typedef struct
     float x, y, z;
 } Slot;
 
-/* By address: 8 MB of consecutive words without two sharing a slot (both of the
+/* By address: 16 MB of consecutive words without two sharing a slot (both of the
  * buffers that the game makes its primitives in, and tween.cpp's). */
-#define SLOTS (1 << 21)
+#define SLOTS (1 << 22)
 static Slot slots[SLOTS];
 static uint32_t frame = 2;
 #define ADDR_TAG(p) ((uint32_t)(size_t)(p) >> 23) /* what the slot does not say: 9 bits */

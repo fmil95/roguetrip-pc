@@ -442,7 +442,7 @@ typedef struct
     int dep[4];
 } Consts;
 
-#define MAX_VERTS (3 * 65536)
+#define MAX_VERTS (3 * 131072)
 #define MAX_RANGES 4096
 
 static CRITICAL_SECTION lock;
@@ -1258,7 +1258,7 @@ static void grow(Vtx *o)
  * a strip of the layer that comes later as well, a bright one. So the grown triangles not
  * sent off yet are remembered by their corners, for a layer to give them their size back, and
  * so are the layer's corners, for the solid ones that come after it. */
-#define CORNERS 65536 /* a power of 2 */
+#define CORNERS 131072 /* a power of 2 */
 static struct
 {
     uint64_t key;

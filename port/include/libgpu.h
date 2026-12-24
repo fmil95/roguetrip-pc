@@ -4,9 +4,9 @@
  * The primitive structures keep their PS1 layout and sizes, because the
  * game embeds them in its own structures and buffers. Only the meaning of
  * the 24-bit link in P_TAG changes: on the PS1 it is the low 24 bits of a
- * RAM address; here it is a byte offset from psx_prim_base, the start of
- * the running overlay's image, where every ordering table and primitive
- * lives. The length byte is kept as the game sets it.
+ * RAM address; here it is an offset in words (4 bytes) from psx_prim_base,
+ * the start of the running overlay's image, where every ordering table and
+ * primitive lives, up to 64 MB of it. The length byte is kept as the game sets it.
  */
 #ifndef PSX_LIBGPU_H
 #define PSX_LIBGPU_H
@@ -367,7 +367,7 @@ extern __declspec(dllimport) u_char *psx_prim_base;
 #endif
 
 #define PSX_PRIM_END 0xffffff
-#define psx_link(p) ((u_long)((u_char *)(p) - psx_prim_base) & 0xffffff)
+#define psx_link(p) ((u_long)((u_char *)(p) - psx_prim_base) >> 2 & 0xffffff)
 
 #define setVector(v, _x, _y, _z) (v)->vx = _x, (v)->vy = _y, (v)->vz = _z
 #define setRECT(r, _x, _y, _w, _h) (r)->x = (_x), (r)->y = (_y), (r)->w = (_w), (r)->h = (_h)
@@ -409,7 +409,7 @@ extern __declspec(dllimport) u_char *psx_prim_base;
 #define getcode(p) (u_char)(((P_TAG *)(p))->code)
 #define getaddr(p) (u_long)(((P_TAG *)(p))->addr)
 
-#define nextPrim(p) (void *)(psx_prim_base + ((P_TAG *)(p))->addr)
+#define nextPrim(p) (void *)(psx_prim_base + ((P_TAG *)(p))->addr * 4)
 #define isendprim(p) ((((P_TAG *)(p))->addr) == PSX_PRIM_END)
 
 /* The link of `ot` is already an offset, so it is copied as it is. */
