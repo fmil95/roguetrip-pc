@@ -26,12 +26,12 @@
 
 static const char *const action_keys[ACTIONS] = {"up", "down", "left", "right", "square", "cross", "circle", "triangle",
                                                  "l1", "r1", "l2", "r2", "start", "select", "jump", "turbo", "shield",
-                                                 "previous", "next", "upgrade"};
+                                                 "previous", "next", "upgrade", "mine"};
 /* the game's own words, from its options screen */
 static const char *const action_names[ACTIONS] = {
     "Up", "Down", "Left", "Right", "Square (gas)", "Cross (tight turn)", "Circle (brake)", "Triangle (rear fire)",
     "L1 (toggle down)", "R1 (toggle up)", "L2 (fire weapon)", "R2 (fire gun)", "Start (pause)", "Select",
-    "Jump", "Turbo", "Energy Shield", "Previous Weapon", "Next Weapon", "Upgrade Weapon"};
+    "Jump", "Turbo", "Energy Shield", "Previous Weapon", "Next Weapon", "Upgrade Weapon", "Mine"};
 
 static const struct
 {
@@ -61,7 +61,7 @@ static const unsigned short default_keys[ACTIONS][SLOTS] = {
     {VK_UP, 'W'}, {VK_DOWN, 'S'}, {VK_LEFT, 'A'}, {VK_RIGHT, 'D'},
     {'J'}, {'K', VK_RCONTROL}, {'L', VK_LCONTROL}, {'I', VK_BACK},
     {'Q'}, {'E'}, {'Z', VK_RBUTTON}, {'C', VK_LBUTTON}, {VK_RETURN}, {VK_TAB},
-    {VK_SPACE}, {VK_LSHIFT}, {VK_RSHIFT}, {KEY_WHEEL_DOWN}, {KEY_WHEEL_UP}, {'F'}};
+    {VK_SPACE}, {VK_LSHIFT}, {VK_RSHIFT}, {KEY_WHEEL_DOWN}, {KEY_WHEEL_UP}, {'F'}, {'M'}};
 
 static const unsigned short default_joy[ACTIONS][SLOTS] = {
     {JOY_UP}, {JOY_DOWN}, {JOY_LEFT}, {JOY_RIGHT}, {JOY_X}, {JOY_A}, {JOY_B}, {JOY_Y},
@@ -221,12 +221,37 @@ static void move_upgrade_key(unsigned short in[ACTIONS][SLOTS])
     }
 }
 
+/* Files from before there was a key for mines get it, unless it does something else already. */
+static void add_mine_key(unsigned short in[2][ACTIONS][SLOTS])
+{
+    int p, a, s, has[2] = {0, 0};
+
+    for (p = 0; p < 2; p++)
+    {
+        for (a = 0; a < ACTIONS; a++)
+        {
+            for (s = 0; s < SLOTS; s++)
+            {
+                has[p] |= in[p][a][s] != 0;
+                if (in[p][a][s] == 'M')
+                {
+                    return;
+                }
+            }
+        }
+    }
+    if (has[0] || has[1])
+    {
+        in[has[0] ? 0 : 1][ACT_MINE][0] = 'M';
+    }
+}
+
 static const char *const line_keys[2] = {"keys", "joystick"};
 
 void binds_load(Binds *b, const char *ini_path)
 {
     char line[LINE];
-    int d, p, keys_read = 0, keyboard = 1;
+    int d, p, keys_read = 0, mine_read = 0, keyboard = 1;
     FILE *f = fopen(ini_path, "r");
 
     binds_default(b, DEV_KEYS);
@@ -262,6 +287,7 @@ void binds_load(Binds *b, const char *ini_path)
                 snprintf(key, sizeof(key), "%s%d", line_keys[d], p + 1);
                 if (strcmp(line, key) == 0)
                 {
+                    mine_read |= d == DEV_KEYS && strstr(value, "mine:") != NULL;
                     parse(b->in[d][p], d, value);
                     keys_read |= d == DEV_KEYS;
                 }
@@ -283,6 +309,10 @@ void binds_load(Binds *b, const char *ini_path)
     }
     move_upgrade_key(b->in[DEV_KEYS][0]);
     move_upgrade_key(b->in[DEV_KEYS][1]);
+    if (keys_read && !mine_read)
+    {
+        add_mine_key(b->in[DEV_KEYS]);
+    }
 }
 
 static int is_ours(const char *line)
@@ -362,6 +392,11 @@ int binds_save(const Binds *b, const char *ini_path)
                         between = ";";
                         n++;
                     }
+                }
+                if (n == 0 && a == ACT_MINE && d == DEV_KEYS)
+                { /* so that it is known to be empty, and not from before there was one */
+                    fprintf(f, "%smine:", between);
+                    between = ";";
                 }
             }
             fprintf(f, "\n");

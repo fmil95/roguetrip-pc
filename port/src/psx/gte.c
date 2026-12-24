@@ -8,6 +8,7 @@
  * functions directly.
  */
 #include <intrin.h>
+#include <math.h>
 #include <string.h>
 
 #include "inline_c.h"
@@ -974,9 +975,50 @@ void psx_exact_ldtr(const void *m, const void *v)
     }
 }
 
+/* the projection of what is PSX_EXACT_FIXED */
+static double fixed_h, fixed_x, fixed_y;
+
 void psx_exact_scale(int scale)
 {
     g.scale = scale;
+    if (scale & PSX_EXACT_FIXED)
+    {
+        fixed_h = g.h;
+        fixed_x = g.ofx / 65536.0;
+        fixed_y = g.ofy / 65536.0;
+    }
+}
+
+/* How far the camera is from the plane that three corners lie in, in units of their depth; 0 if they are in a line. */
+double psx_exact_plane(const PsxExact *a, const PsxExact *b, const PsxExact *c)
+{
+    const PsxExact *e[3];
+    double p[3][3], u[3], v[3], n[3], len;
+    int i;
+
+    e[0] = a;
+    e[1] = b;
+    e[2] = c;
+    if (fixed_h == 0)
+    {
+        return 0;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        p[i][0] = (e[i]->x - fixed_x) * e[i]->z / fixed_h;
+        p[i][1] = (e[i]->y - fixed_y) * e[i]->z / fixed_h;
+        p[i][2] = e[i]->z;
+    }
+    for (i = 0; i < 3; i++)
+    {
+        u[i] = p[1][i] - p[0][i];
+        v[i] = p[2][i] - p[0][i];
+    }
+    n[0] = u[1] * v[2] - u[2] * v[1];
+    n[1] = u[2] * v[0] - u[0] * v[2];
+    n[2] = u[0] * v[1] - u[1] * v[0];
+    len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    return len < 1 ? 0 : fabs(n[0] * p[0][0] + n[1] * p[0][1] + n[2] * p[0][2]) / len;
 }
 
 void psx_exact_addtr(float x, float y, float z)

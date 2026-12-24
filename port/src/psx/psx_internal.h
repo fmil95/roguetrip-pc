@@ -94,6 +94,7 @@ typedef struct
     uint8_t u, v;
     float ex, ey, ez; /* exact position and depth, when GpuState.exact */
     float es;         /* what of the depth is a unit of the level's, 0: nothing hides it, or negative: whatever is nearer does */
+    float plane;      /* how far the camera is from the polygon's plane, in units, or 0: what is only a little behind can be on top */
 } GpuVertex;
 
 typedef struct
@@ -132,6 +133,7 @@ extern int psx_opt_pillarbox; /* pillarbox=: 1 keeps 4:3 with bars, 0 stretches 
 extern int psx_opt_dither;    /* dither=: 0 turns off the PS1's dithering of shaded polygons */
 extern int psx_opt_bilinear;  /* scaling=: 1 (bilinear) smooths the picture as it is scaled to the window */
 extern int psx_opt_filter;    /* filter=: 1 (bilinear) smooths textures (hardware renderer) */
+double psx_exact_plane(const PsxExact *a, const PsxExact *b, const PsxExact *c); /* gte.c */
 extern int psx_exact_on;      /* the exact positions of vertices are kept, with their depth (exact.c) */
 extern int psx_fps60;         /* fps_limit=60: pictures between the game's steps (tween.cpp) */
 extern int psx_exact_draw;    /* stable_geometry=: 1 draws polygons from them */

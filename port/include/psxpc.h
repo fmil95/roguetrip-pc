@@ -38,6 +38,7 @@ PSXAPI int psx_setting(const char *key, int fallback);
 #define PSX_KEY_TURBO_START 32 /* it was just pressed */
 #define PSX_KEY_USE         64 /* upgrade a weapon, as long as it is held */
 #define PSX_KEY_USE_START   128 /* it was just pressed */
+#define PSX_KEY_MINE        256
 PSXAPI unsigned int psx_shortcuts(int port);
 /* For each frame of the main menu: Escape twice closes the game. Whether it
  * waits for the second time. */
@@ -59,6 +60,7 @@ typedef struct PsxExact
 /* The scale (PsxExact) of what is projected from now on. */
 PSXAPI void psx_exact_scale(int scale);
 #define PSX_EXACT_BEHIND 32 /* added for what whatever is nearer hides, even if only by a little */
+#define PSX_EXACT_FIXED 64 /* added for what holds still, where only what lies in the plane of something nearer may be over it */
 #define PSX_EXACT_WORLD 4 /* of what is no model: the level's own units, 8 for one of depth */
 /* A projected word was stored at p, or read from it. */
 PSXAPI void psx_exact_store(const void *p, unsigned int word, const PsxExact *e);
@@ -67,6 +69,8 @@ PSXAPI int psx_exact_load(const void *p, unsigned int word, PsxExact *e);
 PSXAPI void psx_exact_copy(const void *dst, const void *src);
 /* *dst is *src moved by whole pixels. */
 PSXAPI void psx_exact_moved(const void *dst, const void *src);
+/* The same, and what was meant is dx, dy. */
+PSXAPI void psx_exact_moved_by(const void *dst, const void *src, float dx, float dy);
 /* gte_ldsxy3 of the words at a, b and c. */
 PSXAPI void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 /* The translation just loaded is matrix m * vector v / 4096: keeps what the

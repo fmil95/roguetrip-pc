@@ -616,11 +616,7 @@ static void on_update(HWND hwnd, int what, int percent)
             MessageBoxA(hwnd, "You are already up to date.", TITLE, MB_ICONINFORMATION | MB_OK);
             break;
         case UPDATE_FOUND:
-            snprintf(text, sizeof(text),
-                     "Version %s is available. You have %s.\n\n"
-                     "Download and install it now? The launcher starts again by itself, and your settings and saves stay.",
-                     update_version(), PORT_VERSION);
-            if (MessageBoxA(hwnd, text, TITLE, MB_ICONQUESTION | MB_YESNO) == IDYES)
+            if (MessageBoxA(hwnd, "There is a new version of the game available. Download?", TITLE, MB_ICONQUESTION | MB_YESNO) == IDYES)
             {
                 set_updating(2);
                 update_install(hwnd, exe_dir);

@@ -37,8 +37,8 @@ static uint32_t image, image_size;
 static uint32_t frame = 2;
 #define ADDR_TAG(p) ((uint32_t)(size_t)(p) >> 20) /* what the slot does not say: 12 bits */
 #define ADDR_BITS   4095
-#define SCALE_BITS  (63 << 12) /* up to PSX_EXACT_BEHIND + 16 */
-#define TAG(p, f)   (ADDR_TAG(p) | (f) << 18)
+#define SCALE_BITS  (127 << 12) /* up to PSX_EXACT_FIXED + PSX_EXACT_BEHIND + 16 */
+#define TAG(p, f)   (ADDR_TAG(p) | (f) << 19)
 
 /* the game's image is at `base`; called before anything is projected */
 void psx_exact_init(const void *base, uint32_t size)
@@ -105,7 +105,7 @@ int psx_exact_load(const void *p, uint32_t word, PsxExact *e)
         e->y = s->y;
         e->z = s->z;
         e->word = word;
-        e->scale = (int)(s->tag >> 12 & 63);
+        e->scale = (int)(s->tag >> 12 & 127);
         e->ok = 1;
     }
     return e->ok;
@@ -141,6 +141,18 @@ void psx_exact_moved(const void *dst, const void *src)
 
     psx_exact_load(src, was, &e);
     psx_exact_move(&e, was, now);
+    psx_exact_store(dst, now, &e);
+}
+
+void psx_exact_moved_by(const void *dst, const void *src, float dx, float dy)
+{
+    uint32_t was = *(const uint32_t *)src, now = *(const uint32_t *)dst;
+    PsxExact e;
+
+    psx_exact_load(src, was, &e);
+    e.x += dx;
+    e.y += dy;
+    e.word = now;
     psx_exact_store(dst, now, &e);
 }
 
