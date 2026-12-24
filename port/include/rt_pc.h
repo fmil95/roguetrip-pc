@@ -58,6 +58,9 @@ int rt_minimap_upgraders(void);
 /* upgrade_cash_message= in roguetrip.ini: says how much is missing at a weapon upgrader. */
 int rt_upgrade_cash_message(void);
 void rtUpgradersNewLevel(void);
+/* Polygons of a model that lie in one plane (order.cpp) */
+int rtOrderStart(const void *model, int shift);
+int rtOrder(int at, int otz);
 /* The Stinger pickup turns (stinger.cpp): a step of the game, that took `ticks` */
 void rtStingerStep(int ticks);
 /* Hud is main.h's */
@@ -99,6 +102,13 @@ typedef struct PsxMove
 __declspec(dllimport) void psx_exact_addtr(float x, float y, float z);
 __declspec(dllimport) void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
 __declspec(dllimport) void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float dx, float dy, float z);
+typedef struct PsxScroll
+{
+    short x, y, w, h;
+    float back, moved;
+} PsxScroll;
+__declspec(dllimport) void psx_scrolls(const PsxScroll *list, int count);
+__declspec(dllimport) void psx_scroll_at(float at);
 __declspec(dllimport) void psx_show(void *draw, void *display, unsigned long *ot, int step);
 __declspec(dllimport) void psx_draw_finish(void);
 /* fps_limit= in roguetrip.ini: 20, or 60 with pictures in between */

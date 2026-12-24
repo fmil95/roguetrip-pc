@@ -3,8 +3,8 @@ cmake_minimum_required(VERSION 3.20)
 set(CMAKE_CONFIGURATION_TYPES "Release;Debug" CACHE STRING "Builds" FORCE)
 project(roguetrip_pc C CXX ASM_MASM)
 # What the launcher shows. A release on GitHub with another tag is an update to it
-# ("Beta 2" is the tag beta-2): change this for each one.
-set(PORT_VERSION "Beta")
+# ("Beta 2" is the tag beta-2, "Beta (hotfix 1)" is beta-hotfix-1): change this for each one.
+set(PORT_VERSION "Beta (hotfix 1)")
 
 # The port is 32-bit: the game code stores pointers in s32/u32 fields.
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -71,6 +71,7 @@ add_library(psx SHARED
     ${PORT}/src/psx/behind.c
     ${PORT}/src/psx/libgte.c
     ${PORT}/src/psx/cd.c
+    ${PORT}/src/psx/disc.c
     ${PORT}/src/psx/mdec.c
     ${PORT}/src/psx/pad.c
     ${PORT}/src/psx/binds.c
@@ -112,7 +113,8 @@ add_custom_command(
 add_custom_target(overlay_names DEPENDS ${GEN}/overlay.stamp)
 
 # the game's code
-add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp)
+add_library(game OBJECT ${GAME_MAIN} ${GAME_OVERLAYS} ${PORT}/src/game/tween.cpp ${PORT}/src/game/upgraders.cpp
+    ${PORT}/src/game/order.cpp)
 add_dependencies(game overlay_names)
 target_include_directories(game PRIVATE ${PORT}/include/game ${PORT}/include ${DECOMP}/include ${DECOMP}/src/main)
 target_compile_definitions(game PRIVATE PLATFORM_PC NON_MATCHING main=game_main)
@@ -143,13 +145,23 @@ set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT roguetrip)
 
 # picks the video settings and the disc image, and starts the game
 add_executable(launcher WIN32 ${PORT}/src/launcher/main.c ${PORT}/src/launcher/controls.c
-    ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c)
+    ${PORT}/src/launcher/update.c ${PORT}/src/psx/binds.c ${PORT}/src/psx/disc.c)
 target_link_libraries(launcher PRIVATE comctl32 comdlg32 gdi32 shell32 user32 winhttp xinput)
-target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}")
+target_compile_definitions(launcher PRIVATE _CRT_SECURE_NO_WARNINGS PORT_VERSION="${PORT_VERSION}"
+    PORT_BUILD="$<CONFIG>")
 set_target_properties(launcher PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+
+# where the player puts the disc image (disc.c)
+add_custom_command(TARGET launcher POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:launcher>/disk)
 
 if(GAME_ASAN)
     target_compile_options(game PRIVATE /fsanitize=address /fsanitize-recover=address)
     target_link_options(roguetrip PRIVATE /WHOLEARCHIVE:clang_rt.asan_dynamic_runtime_thunk-i386.lib)
     target_link_libraries(roguetrip PRIVATE clang_rt.asan_dynamic-i386.lib)
 endif()
+
+# the .pdb is looked for next to the program, not where it was built
+foreach(program psx roguetrip launcher)
+    target_link_options(${program} PRIVATE $<${SYMBOLS}:/PDBALTPATH:${program}.pdb>)
+endforeach()

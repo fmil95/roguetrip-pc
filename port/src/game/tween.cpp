@@ -149,6 +149,7 @@ typedef struct Moved
     s32 before;     /* [0] is of the step before that */
     s16 m[2][3][3]; /* [1] is the last */
     Vec3 pos[2];
+    float size[2][3]; /* objects: 128 is their own */
 } Moved;
 
 #define MOVED 16384 /* a power of two */
@@ -203,6 +204,60 @@ static s32 far_(Vec3 *a, Vec3 *b, s32 limit)
     return ABS(a->vx - b->vx) > limit || ABS(a->vy - b->vy) > limit || ABS(a->vz - b->vz) > limit;
 }
 
+static struct
+{
+    Car *car;
+    float size;
+} height;
+
+void rtTweenHeight(Car *car, float size)
+{
+    height.car = car;
+    height.size = size;
+}
+
+static void keepCar(Car *car)
+{
+    Moved *e = find(car, 0);
+    s32 seen = e != 0 && e->step == now;
+
+    e = keep(car, car->obj, car->mat.m, &car->pos);
+    if (e == 0 || seen)
+    {
+        return;
+    }
+    memcpy(e->size[0], e->size[1], sizeof(e->size[0]));
+    e->size[1][0] = car->unk8;
+    e->size[1][1] = car->unk9;
+    e->size[1][2] = car->unkA;
+    if (car == height.car && (s32)height.size == car->unkA)
+    {
+        e->size[1][2] = height.size;
+    }
+}
+
+#define STEP_SIZE 32 /* what changes more did not shrink or grow: it was made so */
+
+s32 rtTweenSizes(Car *car, s32 *size)
+{
+    Moved *e = find(car, 0);
+    s32 kept = rt_tween_on && e != 0 && e->step == now && e->what == car->obj;
+    s32 any = 0;
+
+    for (s32 i = 0; i < 3; i++)
+    {
+        double to = kept ? e->size[1][i] : i == 0 ? car->unk8 : i == 1 ? car->unk9 : car->unkA;
+
+        if (kept && e->before && !far_(&e->pos[0], &e->pos[1], STEP_JUMP) && ABS(e->size[0][i] - to) <= STEP_SIZE)
+        {
+            to = e->size[0][i] + (to - e->size[0][i]) * at;
+        }
+        size[i] = (s32)(to * 32 + 0.5);
+        any |= size[i] != 4096;
+    }
+    return any;
+}
+
 /* where something is in the picture being made: it is at m, pos in this step. Returns the angle it turned */
 static double place(void *key, void *what, s16 (*m)[3], Vec3 *pos, s32 limit, s16 (*outm)[3], double *out)
 {
@@ -225,6 +280,96 @@ static double place(void *key, void *what, s16 (*m)[3], Vec3 *pos, s32 limit, s1
     out[1] = was->vy + (pos->vy - was->vy) * at;
     out[2] = was->vz + (pos->vz - was->vz) * at;
     return mix(wasm, m, outm);
+}
+
+void rtTweenPut(Vec3 *pos)
+{
+    Moved *e = find((u8 *)pos - (u32)&((NodeMove *)0)->pos, 0);
+
+    if (e != 0)
+    {
+        e->step = now - 2;
+    }
+}
+
+/* ---- textures ---- */
+
+void rtTweenScrolls(Scroll *list, s32 count, s32 frames, s32 most)
+{
+    PsxScroll s[8];
+
+    for (s32 i = 0; i < count; i++)
+    {
+        float went = frames * (list[i].speed + list[i].unkC / 60.0f);
+
+        s[i].x = list[i].rc.x;
+        s[i].y = list[i].rc.y;
+        s[i].w = list[i].rc.w;
+        s[i].h = list[i].rc.h;
+        s[i].back = list[i].unkE / 60.0f;
+        s[i].moved = went < most ? went : (float)most;
+    }
+    psx_scrolls(s, count);
+}
+
+/* ---- colors ---- */
+
+#define COLORS 1024
+static struct
+{
+    u32 **cells;
+    s32 count;
+    s32 fresh; /* given in this step: not while the game is paused */
+    u32 was[COLORS], is[COLORS];
+} colors[COLOR_LISTS];
+
+void rtTweenColors(s32 list, u32 **cells, s32 count, s32 put)
+{
+    s32 first = colors[list].cells != cells || colors[list].count != count;
+
+    if (count > COLORS)
+    {
+        return;
+    }
+    colors[list].cells = cells;
+    colors[list].count = count;
+    colors[list].fresh = 1;
+    for (s32 i = 0; i < count; i++)
+    {
+        colors[list].was[i] = colors[list].is[i];
+        colors[list].is[i] = *cells[i];
+        if (put || first)
+        {
+            colors[list].was[i] = *cells[i];
+        }
+    }
+}
+
+/* the cells as they are in the picture being made: the step's own is the last, and leaves them as they were */
+static void setColors(void)
+{
+    s32 part = (s32)(at * 256);
+
+    for (s32 list = 0; list < COLOR_LISTS; list++)
+    {
+        for (s32 i = 0; colors[list].fresh && i < colors[list].count; i++)
+        {
+            u32 a = colors[list].was[i], b = colors[list].is[i], c = b & 0xFF000000;
+
+            if (a == b)
+            {
+                continue;
+            }
+            for (s32 k = 0; k < 24; k += 8)
+            {
+                s32 from = a >> k & 0xFF, to = b >> k & 0xFF;
+
+                c |= (u32)(from + (to - from) * part / 256) << k;
+            }
+            *colors[list].cells[i] = c;
+        }
+        colors[list].fresh &= part < 256;
+    }
 }
 
 /* ---- the walk ---- */
@@ -388,12 +533,12 @@ static void keepStep(void)
     {
         if (car->unkC != 0 && car->obj != 0)
         {
-            keep(car, car->obj, car->mat.m, &car->pos);
+            keepCar(car);
         }
     }
     if (v->unk4 != 0)
     {
-        keep(v->unk4, v->unk4->obj, v->unk4->mat.m, &v->unk4->pos);
+        keepCar(v->unk4);
     }
 }
 
@@ -422,7 +567,10 @@ void rtTweenStop(void)
     psx_draw_finish();
     rt_tween_on = 0;
     rt_tween_part[0] = rt_tween_part[1] = rt_tween_part[2] = 0;
+    walkForget();
     memset(moved, 0, sizeof(moved));
+    memset(colors, 0, sizeof(colors));
+    height.car = 0;
     num_moved = 0;
     now += 2;
 }
@@ -447,6 +595,7 @@ static void drawModels(void)
         View *v = func_801793C0(0);
 
         at = 1;
+        setColors();
         cam[0] = v->unk8.vx;
         cam[1] = v->unk8.vy;
         cam[2] = v->unk8.vz;
@@ -545,9 +694,8 @@ static Label *labelOf(u32 prim)
 /* ---- the picture ---- */
 
 #define OT_LEN 0x600
-/* two pictures, as one is drawn while the next is made. Smaller than the game's, for all to fit
- * in what exact.c remembers */
-#define PRIMS (FRAME_PRIMS - 0x40000)
+/* two pictures, as one is drawn while the next is made */
+#define PRIMS (FRAME_PRIMS - 0x20000)
 static struct
 {
     u_long ot[OT_LEN];
@@ -704,6 +852,7 @@ void rtTweenShow(RenderFrame *f, s32 start, s32 rate)
             break;
         }
         at = (double)k / steps;
+        setColors();
         /* one buffer and the other, so that the step's own picture is not drawn over the one shown */
         draw(f, (steps - k) & 1 ? &both[f == both] : f, &out);
         VSync(0);
@@ -711,6 +860,7 @@ void rtTweenShow(RenderFrame *f, s32 start, s32 rate)
         {
             break; /* late: it is time for the step's own */
         }
+        psx_scroll_at((float)at);
         psx_show(&out.draw, &out.disp, &ot[OT_LEN - 1], 0);
     }
     drawModels();

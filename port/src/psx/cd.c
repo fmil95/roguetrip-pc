@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "disc.h"
 #include "libcd.h"
 #include "psx_internal.h"
 #include "spu.h"
@@ -86,7 +87,6 @@ static void open_cue(const char *cue_path, FILE *cue)
         if (_strnicmp(p, "FILE", 4) == 0)
         {
             char *a = strchr(p, '"'), *b = a ? strchr(a + 1, '"') : NULL;
-            char *slash;
 
             if (b == NULL)
             {
@@ -97,19 +97,7 @@ static void open_cue(const char *cue_path, FILE *cue)
             {
                 t->end = base + sectors;
             }
-            strncpy(path, cue_path, sizeof(path) - 1);
-            path[sizeof(path) - 1] = 0;
-            slash = strrchr(path, '\\');
-            if (slash == NULL)
-            {
-                slash = strrchr(path, '/');
-            }
-            if (strchr(a + 1, ':') != NULL)
-            {
-                slash = NULL;
-                path[0] = 0;
-            }
-            snprintf(slash ? slash + 1 : path, slash ? sizeof(path) - (slash + 1 - path) : sizeof(path), "%s", a + 1);
+            disc_cue_file(cue_path, a + 1, path, sizeof(path));
             base += sectors;
             file = open_track_file(path);
             sectors = file_sectors(file);
@@ -153,27 +141,18 @@ static void open_cue(const char *cue_path, FILE *cue)
 
 static void open_image(void)
 {
-    char path[MAX_PATH];
-    const char *disc = psx_disc_path();
+    const char *disc = psx_disc_path(); /* the .cue if there is one (disc.c) */
     size_t n = strlen(disc);
-    FILE *cue = NULL;
+    FILE *cue;
 
     if (track_count > 0)
     {
         return;
     }
     InitializeCriticalSection(&disc_lock);
-    strncpy(path, disc, sizeof(path) - 1);
-    path[sizeof(path) - 1] = 0;
-    if (n > 4)
+    if (n > 4 && _stricmp(disc + n - 4, ".cue") == 0 && (cue = fopen(disc, "r")) != NULL)
     {
-        /* given the .bin, the .cue beside it tells where the music is */
-        strcpy(path + n - 4, ".cue");
-        cue = fopen(path, "r");
-    }
-    if (cue != NULL)
-    {
-        open_cue(path, cue);
+        open_cue(disc, cue);
         fclose(cue);
     }
     if (track_count == 0)

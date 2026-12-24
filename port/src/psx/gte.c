@@ -7,7 +7,7 @@
  * coprocessor interface: the gte_* macros of inline_c.h call these
  * functions directly.
  */
-#include <math.h>
+#include <intrin.h>
 #include <string.h>
 
 #include "inline_c.h"
@@ -60,7 +60,25 @@ static int64_t mac_check(int n, int64_t v)
     return (v << 20) >> 20;
 }
 
-static int32_t lim_ir(int n, int64_t v, int lm)
+static __forceinline int32_t lim_ir(int n, int64_t v, int lm)
+{
+    int32_t lo = lm ? 0 : -0x8000;
+
+    if (v < lo)
+    {
+        g.flag |= 1u << (25 - n);
+        return lo;
+    }
+    if (v > 0x7FFF)
+    {
+        g.flag |= 1u << (25 - n);
+        return 0x7FFF;
+    }
+    return (int32_t)v;
+}
+
+/* the same for what is 32 bits already */
+static __forceinline int32_t lim_ir32(int n, int32_t v, int lm)
 {
     int32_t lo = lm ? 0 : -0x8000;
 
@@ -92,7 +110,7 @@ static uint8_t lim_color(int n, int32_t v)
     return (uint8_t)v;
 }
 
-static uint16_t lim_sz(int64_t v)
+static __forceinline uint16_t lim_sz(int64_t v)
 {
     if (v < 0)
     {
@@ -107,7 +125,22 @@ static uint16_t lim_sz(int64_t v)
     return (uint16_t)v;
 }
 
-static int32_t lim_sxy(int n, int64_t v)
+static __forceinline uint16_t lim_sz32(int32_t v)
+{
+    if (v < 0)
+    {
+        g.flag |= 1u << 18;
+        return 0;
+    }
+    if (v > 0xFFFF)
+    {
+        g.flag |= 1u << 18;
+        return 0xFFFF;
+    }
+    return (uint16_t)v;
+}
+
+static __forceinline int32_t lim_sxy(int n, int32_t v)
 {
     if (v < -0x400)
     {
@@ -166,7 +199,8 @@ static void init_unr(void)
 
 static uint32_t divide(uint32_t h, uint32_t sz)
 {
-    uint32_t z, n, d, u;
+    uint32_t n, d, u;
+    unsigned long top;
     uint64_t r;
 
     if (h >= sz * 2)
@@ -174,13 +208,9 @@ static uint32_t divide(uint32_t h, uint32_t sz)
         g.flag |= 1u << 17;
         return 0x1FFFF;
     }
-    z = 0;
-    while (z < 16 && !(sz & (0x8000 >> z)))
-    {
-        z++;
-    }
-    n = h << z;
-    d = sz << z;
+    _BitScanReverse(&top, sz); /* not 0: h is less than twice it */
+    n = h << (15 - top);
+    d = sz << (15 - top);
     u = unr_table[(d - 0x7FC0) >> 7] + 0x101;
     d = (0x2000080 - d * u) >> 8;
     d = (0x0000080 + d * u) >> 8;
@@ -226,6 +256,14 @@ static void push_color(void)
     g.rgb[2][3] = g.rgbc[3];
 }
 
+/* to the whole number next to v that is further from 0 */
+static __forceinline int32_t away(double v)
+{
+    int32_t n = (int32_t)v;
+
+    return n + (n < v && v > 0) - (n > v && v < 0);
+}
+
 /* ---- operations ----------------------------------------------------------------- */
 
 /* two 16-bit values: their product fits in 32 bits, which is much faster in a 32-bit program */
@@ -236,48 +274,85 @@ static __forceinline void set_mac_ir(int64_t m1, int64_t m2, int64_t m3, int sh,
     g.mac[1] = (int32_t)(mac_check(1, m1) >> sh);
     g.mac[2] = (int32_t)(mac_check(2, m2) >> sh);
     g.mac[3] = (int32_t)(mac_check(3, m3) >> sh);
-    g.ir[1] = lim_ir(1, g.mac[1], lm);
-    g.ir[2] = lim_ir(2, g.mac[2], lm);
-    g.ir[3] = lim_ir(3, g.mac[3], lm);
+    g.ir[1] = lim_ir32(1, g.mac[1], lm);
+    g.ir[2] = lim_ir32(2, g.mac[2], lm);
+    g.ir[3] = lim_ir32(3, g.mac[3], lm);
+}
+
+/* MAC1..3 after a shift by 12: tr + (a + b + c) / 4096, of three products. In 32 bits,
+ * as sums in 64 take several times as long in a 32-bit program; the sum leaves the
+ * accumulator's 44 bits exactly when this one leaves its 32. */
+static __forceinline int32_t mac_shifted(int n, int32_t tr, int32_t a, int32_t b, int32_t c)
+{
+    int32_t part = (a >> 12) + (b >> 12) + (c >> 12) + (((a & 4095) + (b & 4095) + (c & 4095)) >> 12);
+    int32_t v = (int32_t)((uint32_t)tr + (uint32_t)part);
+
+    if (((tr ^ v) & (part ^ v)) < 0)
+    {
+        g.flag |= 1u << ((tr >= 0 ? 31 : 28) - n);
+    }
+    return v;
 }
 
 static __forceinline void rtp(int i, int sf, int last)
 {
-    int sh = sf ? 12 : 0;
     int32_t x = g.v[i][0], y = g.v[i][1], z = g.v[i][2];
-    int64_t m1 = ((int64_t)g.tr[0] << 12) + MUL(g.rt[0][0], x) + MUL(g.rt[0][1], y) + MUL(g.rt[0][2], z);
-    int64_t m2 = ((int64_t)g.tr[1] << 12) + MUL(g.rt[1][0], x) + MUL(g.rt[1][1], y) + MUL(g.rt[1][2], z);
-    int64_t m3 = ((int64_t)g.tr[2] << 12) + MUL(g.rt[2][0], x) + MUL(g.rt[2][1], y) + MUL(g.rt[2][2], z);
+    int32_t p[3][3];
     uint32_t div;
     int64_t sxv, syv;
+    int r;
 
-    set_mac_ir(m1, m2, m3, sh, 0);
-    push_sz(lim_sz(mac_check(3, m3) >> 12));
+    for (r = 0; r < 3; r++)
+    {
+        p[r][0] = g.rt[r][0] * x;
+        p[r][1] = g.rt[r][1] * y;
+        p[r][2] = g.rt[r][2] * z;
+    }
+    if (sf)
+    {
+        g.mac[1] = mac_shifted(1, g.tr[0], p[0][0], p[0][1], p[0][2]);
+        g.mac[2] = mac_shifted(2, g.tr[1], p[1][0], p[1][1], p[1][2]);
+        g.mac[3] = mac_shifted(3, g.tr[2], p[2][0], p[2][1], p[2][2]);
+        g.ir[1] = lim_ir32(1, g.mac[1], 0);
+        g.ir[2] = lim_ir32(2, g.mac[2], 0);
+        g.ir[3] = lim_ir32(3, g.mac[3], 0);
+        push_sz(lim_sz32(g.mac[3]));
+    }
+    else
+    {
+        int64_t m3 = ((int64_t)g.tr[2] << 12) + p[2][0] + p[2][1] + p[2][2];
+
+        set_mac_ir(((int64_t)g.tr[0] << 12) + p[0][0] + p[0][1] + p[0][2],
+                   ((int64_t)g.tr[1] << 12) + p[1][0] + p[1][1] + p[1][2], m3, 0, 0);
+        push_sz(lim_sz(mac_check(3, m3) >> 12));
+    }
     div = divide(g.h, g.sz[3]);
-    sxv = (int64_t)g.ofx + g.ir[1] * (int64_t)div;
-    syv = (int64_t)g.ofy + g.ir[2] * (int64_t)div;
+    sxv = (int64_t)g.ofx + g.ir[1] * (int64_t)(int32_t)div;
+    syv = (int64_t)g.ofy + g.ir[2] * (int64_t)(int32_t)div;
     mac0_check(sxv);
     mac0_check(syv);
-    push_sxy(lim_sxy(1, sxv >> 16), lim_sxy(2, syv >> 16));
+    push_sxy(lim_sxy(1, (int32_t)(sxv >> 16)), lim_sxy(2, (int32_t)(syv >> 16)));
     if (psx_exact_on)
     {
         /* the same projection without rounding, or the limits on its parts.
          * Behind the camera too: with its depth the renderer cuts a polygon
-         * where it should, and not at coordinates the GTE limited. */
+         * where it should, and not at coordinates the GTE limited. All these
+         * sums are whole numbers that a double holds. */
         PsxExact *e = &g.exact[2];
-        double k;
+        double m[3], k;
 
-        m1 += g.tr_rest[0];
-        m2 += g.tr_rest[1];
-        m3 += g.tr_rest[2];
-        if (m3 > -64 && m3 < 64)
+        for (r = 0; r < 3; r++)
         {
-            m3 = m3 < 0 ? -64 : 64;
+            m[r] = g.tr[r] * 4096.0 + p[r][0] + p[r][1] + p[r][2] + g.tr_rest[r];
         }
-        k = (double)g.h / (double)m3;
-        e->x = (float)(g.ofx / 65536.0 + (double)m1 * k);
-        e->y = (float)(g.ofy / 65536.0 + (double)m2 * k);
-        e->z = (float)((double)m3 / 4096.0);
+        if (m[2] > -64 && m[2] < 64)
+        {
+            m[2] = m[2] < 0 ? -64 : 64;
+        }
+        k = (double)g.h / m[2];
+        e->x = (float)(g.ofx / 65536.0 + m[0] * k);
+        e->y = (float)(g.ofy / 65536.0 + m[1] * k);
+        e->z = (float)(m[2] / 4096.0);
         e->word = sxy_word(2);
         e->scale = g.scale;
         e->ok = 1;
@@ -419,7 +494,7 @@ void psx_gte_op(unsigned long cmd)
                 {
                     area = -area; /* a corner behind the camera is mirrored */
                 }
-                g.mac[0] = area > 2e9 ? 2000000000 : area < -2e9 ? -2000000000 : area > 0 ? (int32_t)ceil(area) : (int32_t)floor(area);
+                g.mac[0] = area > 2e9 ? 2000000000 : area < -2e9 ? -2000000000 : away(area);
             }
             break;
         }

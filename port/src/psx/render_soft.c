@@ -40,6 +40,10 @@ static uint16_t fetch(const GpuState *s, int u, int v)
 {
     u &= 0xFF;
     v &= 0xFF;
+    if (s->scroll_h)
+    {
+        v = s->scroll_v + (v - s->scroll_v - (int)(s->scroll_back + 0.5f) + 2 * s->scroll_h) % s->scroll_h;
+    }
     if (s->tw_mask_x)
     {
         u = (u & ~s->tw_mask_x) | (s->tw_off_x & s->tw_mask_x);

@@ -3,7 +3,8 @@
  * roguetrip.exe.
  *
  * roguetrip.ini keys written here (the game reads them in platform.c):
- *   disc=PATH of the Rogue Trip (USA) .bin or .cue, asked for when it is not found
+ *   disc=PATH of the Rogue Trip (USA) .cue or .bin, or of a folder with it: the disk
+ *     folder next to the launcher at first (../psx/disc.c). Asked for when it is not found
  *   display=windowed | fullscreen | borderless | horplus: borderless, and the levels show
  *           more at the sides to fill a screen wider than 4:3
  *   resolution=WIDTHxHEIGHT@HZ
@@ -19,7 +20,7 @@
  *   minimap_upgraders=0 | 1: the places that repair cars and upgrade weapons, on the minimap
  *   money_pickup_fix=0 | 1: the money pickup does not disappear from some sides
  *   animate_stinger=0 | 1: the Stinger pickup turns, as the others do
- *   upgrade_cash_message=0 | 1: "YOU NEED X CASH." when a weapon upgrade costs too much
+ *   upgrade_cash_message=0 | 1: "YOU NEED X CASH" when a weapon upgrade costs too much
  * and those of the controls (controls.c, ../psx/binds.c).
  * Every other line of the file is kept as it is.
  */
@@ -32,6 +33,7 @@
 #include <string.h>
 
 #include "../psx/binds.h"
+#include "../psx/disc.h"
 #include "controls.h"
 #include "update.h"
 
@@ -109,7 +111,7 @@ static int mode_count;
 
 static char ini_path[MAX_PATH];
 static char exe_dir[MAX_PATH];
-#define DEFAULT_DISPLAY 3 /* windowed */
+#define DEFAULT_DISPLAY 1 /* Hor+ */
 #define TITLE "Rogue Trip: Vacation 2012"
 
 static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
@@ -302,8 +304,9 @@ static int find_key(const char *const *keys, int n, const char *value, int fallb
     return fallback;
 }
 
-/* Fills a dropdown and selects the value roguetrip.ini has for `key`, else the first. */
-static void fill_box(HWND box, const char *const *names, const char *const *keys, int n, const char *key)
+/* Fills a dropdown and selects the value roguetrip.ini has for `key`, else `fallback`.
+ * What is not in the file has the same value in the game (platform.c, overlay_glue.cpp). */
+static void fill_box(HWND box, const char *const *names, const char *const *keys, int n, const char *key, const char *fallback)
 {
     char value[64];
     int i;
@@ -313,7 +316,7 @@ static void fill_box(HWND box, const char *const *names, const char *const *keys
         SendMessageA(box, CB_ADDSTRING, 0, (LPARAM)names[i]);
     }
     ini_get(key, value, sizeof(value));
-    SendMessageA(box, CB_SETCURSEL, find_key(keys, n, value, 0), 0);
+    SendMessageA(box, CB_SETCURSEL, find_key(keys, n, value, find_key(keys, n, fallback, 0)), 0);
 }
 
 static void update_enabled(void)
@@ -365,6 +368,14 @@ static void fill_controls(void)
         want.w = cur.dmPelsWidth;
         want.h = cur.dmPelsHeight;
         want.hz = cur.dmDisplayFrequency;
+        /* 60 pictures a second are uneven at a rate like 75 Hz (59 is 59.94) */
+        for (i = 0; i < mode_count && want.hz % 60 != 0 && want.hz % 60 != 59; i++)
+        {
+            if (modes[i].w == want.w && modes[i].h == want.h && modes[i].hz == 60)
+            {
+                want.hz = 60;
+            }
+        }
     }
     ini_get("resolution", value, sizeof(value));
     if (value[0] != 0)
@@ -404,25 +415,24 @@ static void fill_controls(void)
         SendMessageA(scale_box, CB_ADDSTRING, 0, (LPARAM)scale_names[i]);
     }
     ini_get("scale", value, sizeof(value));
-    SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 4), 0); /* default: 4x */
+    SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 0), 0); /* default: auto */
 
-    fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit");
-    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling");
-    fill_box(filter_box, filter_names, filter_keys, 2, "filter");
-    fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias");
+    fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit", "60");
+    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling", "bilinear");
+    fill_box(filter_box, filter_names, filter_keys, 2, "filter", "bilinear");
+    fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias", "8");
 
     ini_get("stable_geometry", value, sizeof(value));
-    SendMessageA(stable_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
+    SendMessageA(stable_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
 
-    /* both on unless roguetrip.ini says 0 */
     ini_get("dither", value, sizeof(value));
-    SendMessageA(dither_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+    SendMessageA(dither_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
     ini_get("vsync", value, sizeof(value));
-    SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0);
+    SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
 
-    fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros");
-    fill_box(level_box, level_names, level_keys, LEVELS, "start_level");
-    fill_box(car_box, car_names, car_keys, CARS, "start_car");
+    fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros", "0");
+    fill_box(level_box, level_names, level_keys, LEVELS, "start_level", "3");
+    fill_box(car_box, car_names, car_keys, CARS, "start_car", "8");
     ini_get("credits_music", value, sizeof(value));
     SendMessageA(credits_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
     ini_get("minimap_upgraders", value, sizeof(value));
@@ -438,64 +448,16 @@ static void fill_controls(void)
 
 /* ---- disc image -------------------------------------------------------------- */
 
-/* Whether the disc image exists; a relative path is taken from the game's folder, as the game does. */
-static int disc_found(const char *disc)
-{
-    char path[MAX_PATH];
-    char name[MAX_PATH];
-    size_t n;
-    DWORD a;
-
-    /* quotes around the path are allowed, as in the game */
-    while (*disc == ' ' || *disc == '"')
-    {
-        disc++;
-    }
-    snprintf(name, sizeof(name), "%s", disc);
-    n = strlen(name);
-    while (n > 0 && (name[n - 1] == '"' || name[n - 1] == ' '))
-    {
-        name[--n] = 0;
-    }
-    disc = name;
-    if (disc[0] == 0)
-    {
-        return 0;
-    }
-    if (disc[0] == '\\' || disc[0] == '/' || (disc[0] != 0 && disc[1] == ':'))
-    {
-        snprintf(path, sizeof(path), "%s", disc);
-    }
-    else
-    {
-        snprintf(path, sizeof(path), "%s%s", exe_dir, disc);
-    }
-    a = GetFileAttributesA(path);
-    return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 /* Says the disc image was not found and lets the player pick it. 0 if they gave up. */
 static int ask_for_disc(HWND hwnd, char *disc, int size)
 {
-    char msg[MAX_PATH + 512];
     OPENFILENAMEA ofn;
     char file[MAX_PATH];
 
-    if (disc[0] == 0)
-    {
-        snprintf(msg, sizeof(msg),
-                 "The port requires you to provide your own disk image of the NTSC-U version of Rogue Trip.\n\n"
-                 "Choose OK to look for it.");
-    }
-    else
-    {
-        snprintf(msg, sizeof(msg),
-                 "The disc image was not found:\n\n%s\n\n"
-                 "The port requires you to provide your own disk image of the NTSC-U version of Rogue Trip.\n\n"
-                 "Choose OK to look for it.",
-                 disc);
-    }
-    if (MessageBoxA(hwnd, msg, TITLE, MB_ICONWARNING | MB_OKCANCEL) != IDOK)
+    if (MessageBoxA(hwnd,
+                    "Game data not found. Move your copy of Rogue Trip to the disk folder, or choose OK to set it to a "
+                    "specific path on your machine.",
+                    TITLE, MB_ICONWARNING | MB_OKCANCEL) != IDOK)
     {
         return 0;
     }
@@ -503,7 +465,7 @@ static int ask_for_disc(HWND hwnd, char *disc, int size)
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
-    ofn.lpstrFilter = "PlayStation disc image (*.bin, *.cue)\0*.bin;*.cue\0All files (*.*)\0*.*\0";
+    ofn.lpstrFilter = "PlayStation disc image (*.cue, *.bin)\0*.cue;*.bin\0All files (*.*)\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof(file);
     ofn.lpstrTitle = "Find your Rogue Trip (USA) disc image";
@@ -514,6 +476,16 @@ static int ask_for_disc(HWND hwnd, char *disc, int size)
     }
     snprintf(disc, size, "%s", file);
     return 1;
+}
+
+/* disc= in roguetrip.ini, the disk folder when there is none. */
+static void disc_setting(char *disc, int size)
+{
+    ini_get("disc", disc, size);
+    if (disc[0] == 0)
+    {
+        snprintf(disc, size, "%s", DISC_FOLDER);
+    }
 }
 
 /* Writes what the window has to roguetrip.ini. */
@@ -531,7 +503,7 @@ static int save_settings(HWND hwnd, const char *disc)
     }
     if (s < 0)
     {
-        s = 4;
+        s = 0;
     }
 
     if (m < 0 || m >= mode_count)
@@ -561,8 +533,15 @@ static void play(HWND hwnd)
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
 
-    ini_get("disc", disc, sizeof(disc));
-    if ((!disc_found(disc) && !ask_for_disc(hwnd, disc, sizeof(disc))) || !save_settings(hwnd, disc))
+    disc_setting(disc, sizeof(disc));
+    while (!disc_find(exe_dir, disc, exe, sizeof(exe)))
+    {
+        if (!ask_for_disc(hwnd, disc, sizeof(disc)))
+        {
+            return;
+        }
+    }
+    if (!save_settings(hwnd, disc))
     {
         return;
     }
@@ -653,7 +632,7 @@ static void on_update(HWND hwnd, int what, int percent)
             SetWindowTextA(update_button, text);
             return;
         case UPDATE_DONE:
-            ini_get("disc", disc, sizeof(disc));
+            disc_setting(disc, sizeof(disc));
             save_settings(hwnd, disc);
             snprintf(text, sizeof(text), "%slauncher.exe", exe_dir);
             memset(&si, 0, sizeof(si));
@@ -861,6 +840,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     hwnd = CreateWindowA("RogueTripLauncher", TITLE, style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left,
                          rc.bottom - rc.top, NULL, NULL, inst, NULL);
     update_clean(exe_dir);
+    disc_make_folder(exe_dir);
     ShowWindow(hwnd, show);
 
     while (GetMessageA(&msg, NULL, 0, 0) > 0)

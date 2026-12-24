@@ -90,6 +90,16 @@ typedef struct PsxMove
 PSXAPI void psx_move_prim(unsigned int *dst, const unsigned int *src, int len, const PsxMove *move, int dx, int dy);
 /* The same, for a sprite or a polygon (others are only copied), moved by part of a pixel; dst may be src. */
 PSXAPI void psx_shift_prim(unsigned int *dst, const unsigned int *src, int len, float dx, float dy, float z);
+/* A texture that moves by itself: rows of VRAM that go up and come in again below, a whole number of
+ * them a step. x, y, w, h: where; back: how many rows it is ahead of its true place at the
+ * end of the step; moved: how many it truly went in it. */
+typedef struct PsxScroll
+{
+    short x, y, w, h;
+    float back, moved;
+} PsxScroll;
+PSXAPI void psx_scrolls(const PsxScroll *list, int count); /* those of the next step to show */
+PSXAPI void psx_scroll_at(float at); /* the next psx_show: how far it is from the step before (0) to this one (1) */
 /* PutDrawEnv, PutDispEnv and DrawOTag, on another thread: until the next call,
  * or DrawOTag, the list must stay as it is. step: it is a step's own picture,
  * and not one in between. */

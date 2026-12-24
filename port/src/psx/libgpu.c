@@ -5,6 +5,7 @@
  * rectangles, lines and VRAM transfers, so a hardware backend can replace
  * the software one without touching this file.
  */
+#include <emmintrin.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -129,6 +130,55 @@ static int poly_ok(const GpuVertex *a, const GpuVertex *b, const GpuVertex *c)
     return maxx - minx < 1024 && maxy - miny < 512;
 }
 
+/* ---- textures that move by themselves ---- */
+
+/* The game moves them in VRAM, all of a step's rows at once. The pictures between two steps, which
+ * only psx_show has, show them part of the way. */
+#define SCROLLS 8
+static PsxScroll scrolls[SCROLLS], scrolls_next[SCROLLS];
+static int num_scrolls, num_scrolls_next;
+static float scroll_at = 1;
+
+void psx_scrolls(const PsxScroll *list, int count)
+{
+    num_scrolls_next = count < SCROLLS ? count : SCROLLS;
+    memcpy(scrolls_next, list, num_scrolls_next * sizeof(*list));
+}
+
+void psx_scroll_at(float at)
+{
+    scroll_at = at;
+}
+
+static void set_scroll(GpuState *s, const GpuVertex *v, int n)
+{
+    int shift = s->tex_mode == 0 ? 2 : s->tex_mode == 1 ? 1 : 0;
+    int u0 = v[0].u, u1 = v[0].u, v0 = v[0].v, v1 = v[0].v, i;
+
+    for (i = 1; i < n; i++)
+    {
+        if (v[i].u < u0) u0 = v[i].u;
+        if (v[i].u > u1) u1 = v[i].u;
+        if (v[i].v < v0) v0 = v[i].v;
+        if (v[i].v > v1) v1 = v[i].v;
+    }
+    for (i = 0; i < num_scrolls; i++)
+    {
+        const PsxScroll *r = &scrolls[i];
+
+        if (s->tpage_x + (u0 >> shift) >= r->x && s->tpage_x + (u1 >> shift) < r->x + r->w &&
+            s->tpage_y + v0 >= r->y && s->tpage_y + v1 < r->y + r->h && r->y >= s->tpage_y)
+        {
+            s->scroll_h = r->h;
+            s->scroll_v = r->y - s->tpage_y;
+            s->scroll_back = r->back;
+            s->scroll_u = (r->x - s->tpage_x) * (1 << shift);
+            s->scroll_w = r->w << shift;
+            return;
+        }
+    }
+}
+
 static int cmd_polygon(const uint32_t *w)
 {
     uint32_t op = w[0] >> 24;
@@ -190,6 +240,10 @@ static int cmd_polygon(const uint32_t *w)
     /* all of it exact or none of it: a mix would tear. The size limit is the
      * GPU's own, for corners the GTE cut to its range; exact ones are not. */
     s.exact = exact == n && psx_exact_draw;
+    if (textured && num_scrolls && !s.tw_mask_x && !s.tw_mask_y)
+    {
+        set_scroll(&s, v, n);
+    }
     if (psx_trace_on && psx_exact_draw)
     {
         trace_count(s.exact ? TR_EXACT : TR_ROUNDED, 1);
@@ -429,6 +483,15 @@ void DrawOTag(u_long *p)
     render_list(1);
     while (t != NULL)
     {
+        /* the list goes all over memory: the next one is fetched while this one is drawn */
+        if (t->addr != PSX_PRIM_END)
+        {
+            const char *next = (const char *)(psx_prim_base + t->addr);
+
+            _mm_prefetch(next, _MM_HINT_T0);
+            _mm_prefetch(next + 60, _MM_HINT_T0);
+            psx_exact_soon(next);
+        }
         if (t->len != 0)
         {
             run_commands((const uint32_t *)t + 1, t->len);
@@ -653,6 +716,7 @@ void psx_draw_behind(void)
     PutDrawEnv(&behind.draw);
     PutDispEnv(&behind.disp);
     DrawOTag(behind.ot);
+    num_scrolls = 0;
 }
 
 void psx_move_behind(const short *r, int x, int y)
@@ -662,10 +726,23 @@ void psx_move_behind(const short *r, int x, int y)
 
 void psx_show(void *draw, void *display, u_long *ot, int step)
 {
+    float at = step ? 1 : scroll_at;
+    int i;
+
     psx_draw_finish();
+    num_scrolls = num_scrolls_next;
+    for (i = 0; i < num_scrolls; i++)
+    {
+        scrolls[i] = scrolls_next[i];
+        scrolls[i].back += scrolls[i].moved * (1 - at);
+    }
     if (step)
     {
         psx_exact_frame();
+        for (i = 0; i < num_scrolls_next; i++)
+        {
+            scrolls_next[i].moved = 0; /* until the game moves them again: not while it is paused */
+        }
     }
     behind.draw = *(DRAWENV *)draw;
     behind.disp = *(DISPENV *)display;

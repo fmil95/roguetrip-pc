@@ -101,7 +101,7 @@ static const char shader_src[] =
     "    uint tex : TEXCOORD1;\n"
     "    uint clut : TEXCOORD2;\n"
     "    uint twin : TEXCOORD3;\n"
-    "    uint4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
+    "    int4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
     "    float unit : TEXCOORD5; /* of the depth; 0: nothing hides it, negative: whatever is nearer does */\n"
     "};\n"
     "struct VO\n"
@@ -112,7 +112,7 @@ static const char shader_src[] =
     "    nointerpolation uint tex : TEXCOORD1;\n"
     "    nointerpolation uint clut : TEXCOORD2;\n"
     "    nointerpolation uint twin : TEXCOORD3;\n"
-    "    nointerpolation uint4 lim : TEXCOORD4;\n"
+    "    nointerpolation int4 lim : TEXCOORD4;\n"
     "    float depth : TEXCOORD5; /* negative as the unit */\n"
     "};\n"
     "\n"
@@ -164,11 +164,24 @@ static const char shader_src[] =
     "{\n"
     "    int mx = int(i.twin & 255u), my = int((i.twin >> 8) & 255u);\n"
     "    int ox = int((i.twin >> 16) & 255u), oy = int(i.twin >> 24);\n"
+    "    int row = v, column = u;\n"
     "    int2 tp = int2(i.tex & 1023u, (i.tex >> 10) & 1023u);\n"
     "    int2 cl = int2(i.clut & 1023u, (i.clut >> 10) & 1023u);\n"
     "    uint mode = (i.tex >> 20) & 3u;\n"
     "    u = ((u & 255) & ~mx) | (ox & mx);\n"
     "    v = ((v & 255) & ~my) | (oy & my);\n"
+    "    if ((i.tex >> 31) != 0u)\n"
+    "    {\n"
+    "        /* goes round (set_limits) */\n"
+    "        int first = i.lim.y & 255, rows = ((i.lim.y >> 8) & 255) + 1;\n"
+    "        v = first + int(uint(row - first + 4 * rows) % uint(rows));\n"
+    "        if (i.lim.z < i.lim.x)\n"
+    "        {\n"
+    "            /* and so do its columns (join_tiles) */\n"
+    "            int cols = i.lim.x - i.lim.z;\n"
+    "            u = i.lim.x + int(uint(column - i.lim.x + 1024 * cols) % uint(cols));\n"
+    "        }\n"
+    "    }\n"
     "    if (mode == 0u)\n"
     "    {\n"
     "        uint w = load16(tp + int2(u >> 2, v));\n"
@@ -219,6 +232,8 @@ static const char shader_src[] =
     "    float3 f;\n"
     "    if ((fl & 1u) != 0u)\n"
     "    {\n"
+    "        bool round = (fl & 512u) != 0u;\n"
+    "        i.uv.y -= round ? float(i.lim.w) / 256.0 : 0.0;\n"
     "        int2 n = int2(floor(i.uv + 0.001));\n"
     "        uint t = texel(i, n.x, n.y);\n"
     "        if ((g_misc.w & 1) != 0)\n"
@@ -227,6 +242,16 @@ static const char shader_src[] =
     "             * a sample mostly clear is clear. The nearest one seen gives the\n"
     "             * semi-transparency bit. */\n"
     "            int2 lo = min(int2(i.lim.xy), n), hi = max(int2(i.lim.zw), n);\n"
+    "            if (round)\n"
+    "            {\n"
+    "                lo.y = -1024;\n"
+    "                hi.y = 1024;\n"
+    "                if (i.lim.z < i.lim.x)\n"
+    "                {\n"
+    "                    lo.x = -1024;\n"
+    "                    hi.x = 1024;\n"
+    "                }\n"
+    "            }\n"
     "            float2 c = i.uv - 0.5;\n"
     "            int2 b = int2(floor(c));\n"
     "            float2 fr = c - float2(b);\n"
@@ -403,8 +428,9 @@ typedef struct
     uint32_t tex;  /* tpage x | tpage y << 10 | mode << 20 | flags << 22 */
     uint32_t clut; /* x | y << 10 */
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
-    uint16_t lim[4]; /* first and last texel used: u, v, u, v */
-    float unit;      /* GpuVertex.es */
+    int16_t lim[4]; /* first and last texel used: u, v, u, v (with FL_ROUND see set_limits) */
+    float unit;     /* GpuVertex.es */
+    float ox, oy;   /* x, y before grow() */
 } Vtx;
 
 /* flags in Vtx.tex, the shader's `fl` */
@@ -413,6 +439,7 @@ typedef struct
 #define FL_SEMI 4
 #define FL_DITHER 32
 #define FL_SET_MASK 64
+#define FL_ROUND 512 /* GpuState.scroll_h */
 /* << 3: blending mode; << 7: pass (0 every pixel, 1 opaque texels, 2 semi) */
 
 /* Consts.misc[3], the shader's g_misc.w */
@@ -581,7 +608,7 @@ static int create_objects(void)
         {"TEXCOORD", 1, DXGI_FORMAT_R32_UINT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 2, DXGI_FORMAT_R32_UINT, 0, 36, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 3, DXGI_FORMAT_R32_UINT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_UINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_SINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 5, DXGI_FORMAT_R32_FLOAT, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     static const float zero[4] = {0, 0, 0, 0};
@@ -921,6 +948,9 @@ static int draw_depths(void)
     return 1;
 }
 
+static void join_tiles(void);
+static void settle_layers(void);
+
 /* Draws the batched primitives. */
 static void flush(void)
 {
@@ -935,6 +965,8 @@ static void flush(void)
         depths = nranges = 0;
         return;
     }
+    settle_layers();
+    join_tiles();
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
     {
         depths = nverts = nranges = 0;
@@ -1142,7 +1174,7 @@ static void words(const GpuState *st, int pass, uint32_t w[3])
 {
     uint32_t fl = (st->textured ? FL_TEXTURED : 0) | (st->raw ? FL_RAW : 0) | (st->semi ? FL_SEMI : 0) |
                   ((uint32_t)(st->abr & 3) << 3) | (st->dither ? FL_DITHER : 0) | (st->set_mask ? FL_SET_MASK : 0) |
-                  ((uint32_t)pass << 7);
+                  ((uint32_t)pass << 7) | (st->textured && st->scroll_h ? FL_ROUND : 0);
 
     w[0] = (uint32_t)(st->tpage_x & 1023) | ((uint32_t)(st->tpage_y & 1023) << 10) | ((uint32_t)(st->tex_mode & 3) << 20) |
            (fl << 22);
@@ -1165,21 +1197,29 @@ static void put(Vtx *o, const uint32_t w[3], float x, float y, const GpuVertex *
     o->clut = w[1];
     o->twin = w[2];
     o->unit = 0;
+    o->ox = x;
+    o->oy = y;
 }
 
 /* The texels a primitive may use, for filtering: from..to in both directions. A
  * polygon's or rectangle's right and bottom edges are not drawn, so the last
- * texel is the one before `to`. */
-static void set_limits(Vtx *o, int n, int u0, int v0, int u1, int v1)
+ * texel is the one before `to`. A texture that goes round has its rows in place of the
+ * limits in v: the first one and how many, and how far back it is, in 1/256. */
+static void set_limits(const GpuState *st, Vtx *o, int n, int u0, int v0, int u1, int v1)
 {
     int i;
 
     for (i = 0; i < n; i++)
     {
-        o[i].lim[0] = (uint16_t)u0;
-        o[i].lim[1] = (uint16_t)v0;
-        o[i].lim[2] = (uint16_t)(u1 > u0 ? u1 - 1 : u0);
-        o[i].lim[3] = (uint16_t)(v1 > v0 ? v1 - 1 : v0);
+        o[i].lim[0] = (int16_t)u0;
+        o[i].lim[1] = (int16_t)v0;
+        o[i].lim[2] = (int16_t)(u1 > u0 ? u1 - 1 : u0);
+        o[i].lim[3] = (int16_t)(v1 > v0 ? v1 - 1 : v0);
+        if (st->textured && st->scroll_h)
+        {
+            o[i].lim[1] = (int16_t)(st->scroll_v | (st->scroll_h - 1) << 8);
+            o[i].lim[3] = (int16_t)(st->scroll_back * 256);
+        }
     }
 }
 
@@ -1199,181 +1239,437 @@ static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
 /* Models do not always meet to the last bit: a corner of one may lie on another's
  * edge, rounded to a whole unit. Moves the edges of an exact triangle out by about
  * a unit, so that nothing shows between them. */
-#define GROW_UNIT 220.0 /* a unit's size on the screen at a depth of 1 */
-#define GROW_MAX 1.0   /* of the PS1's pixels */
-static double root(double v)
-{
-    __m128d r = _mm_set_sd(v);
+#define GROW_UNIT 220.0f /* a unit's size on the screen at a depth of 1 */
+#define GROW_MAX 1.0f   /* of the PS1's pixels */
+#define TURN(v) _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 0, 2, 1)) /* each corner's next one */
+#define BACK(v) _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 1, 0, 2)) /* and the one before */
 
-    return _mm_cvtsd_f64(_mm_sqrt_sd(r, r)); /* sqrt() is a call */
-}
-
+/* the three corners at once */
 static void grow(Vtx *o)
 {
-    double nx[3], ny[3], x[3], y[3];
-    double area = ((double)o[1].x - o[0].x) * ((double)o[2].y - o[0].y) - ((double)o[1].y - o[0].y) * ((double)o[2].x - o[0].x);
-    double least = 0.5 / scale;
-    int i;
+    __m128 x = _mm_setr_ps(o[0].x, o[1].x, o[2].x, 0), y = _mm_setr_ps(o[0].y, o[1].y, o[2].y, 0);
+    __m128 z = _mm_setr_ps(o[0].z, o[1].z, o[2].z, 1);
+    /* the edge from each corner to the next: which way is out */
+    __m128 dx = _mm_sub_ps(TURN(x), x), dy = _mm_sub_ps(TURN(y), y);
+    __m128 len2 = _mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy));
+    __m128 cross = _mm_sub_ps(_mm_mul_ps(dx, TURN(dy)), _mm_mul_ps(dy, TURN(dx)));
+    __m128 out, nx, ny, px, py, by, d;
+    float area = _mm_cvtss_f32(cross), move[4];
 
-    if (area < 0.01 && area > -0.01)
+    if ((area < 0.01f && area > -0.01f) || (_mm_movemask_ps(_mm_cmplt_ps(len2, _mm_set1_ps(1e-12f))) & 7))
     {
         return;
     }
-    for (i = 0; i < 3; i++)
-    {
-        /* the edge from corner i to the next: which way is out */
-        const Vtx *a = &o[i], *b = &o[(i + 1) % 3];
-        double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
-        double len = root(dx * dx + dy * dy);
-
-        if (len < 1e-6)
-        {
-            return;
-        }
-        len = area > 0 ? len : -len;
-        nx[i] = dy / len;
-        ny[i] = -dx / len;
-    }
-    for (i = 0; i < 3; i++)
-    {
-        int p = (i + 2) % 3;
-        double by = GROW_UNIT / o[i].z;
-        double d = 1.0 + nx[p] * nx[i] + ny[p] * ny[i];
-
-        by = by < least ? least : by > GROW_MAX ? GROW_MAX : by;
-        d = by / (d < 0.25 ? 0.25 : d); /* a sharp corner does not go far */
-        x[i] = o[i].x + (nx[p] + nx[i]) * d;
-        y[i] = o[i].y + (ny[p] + ny[i]) * d;
-    }
-    for (i = 0; i < 3; i++)
-    {
-        o[i].x = (float)x[i];
-        o[i].y = (float)y[i];
-    }
+    out = _mm_div_ps(_mm_set1_ps(area > 0 ? 1.0f : -1.0f), _mm_sqrt_ps(len2));
+    nx = _mm_mul_ps(dy, out);
+    ny = _mm_mul_ps(dx, _mm_sub_ps(_mm_setzero_ps(), out));
+    px = BACK(nx);
+    py = BACK(ny);
+    by = _mm_min_ps(_mm_max_ps(_mm_div_ps(_mm_set1_ps(GROW_UNIT), z), _mm_set1_ps(0.5f / scale)), _mm_set1_ps(GROW_MAX));
+    d = _mm_add_ps(_mm_set1_ps(1), _mm_add_ps(_mm_mul_ps(px, nx), _mm_mul_ps(py, ny)));
+    d = _mm_div_ps(by, _mm_max_ps(d, _mm_set1_ps(0.25f))); /* a sharp corner does not go far */
+    _mm_storeu_ps(move, _mm_add_ps(x, _mm_mul_ps(_mm_add_ps(px, nx), d)));
+    o[0].x = move[0];
+    o[1].x = move[1];
+    o[2].x = move[2];
+    _mm_storeu_ps(move, _mm_add_ps(y, _mm_mul_ps(_mm_add_ps(py, ny), d)));
+    o[0].y = move[0];
+    o[1].y = move[1];
+    o[2].y = move[2];
 }
 
 /* Some models have a see-through layer right on top of a solid one (the foam of So Cal's
  * wave). A solid triangle there, or one next to it, must keep its size: grown over its
  * neighbor it would wipe out a strip of the layer that is there already, a dark line, or get
- * a strip of the layer that comes later as well, a bright one. So the grown triangles not
- * sent off yet are remembered by their corners, for a layer to give them their size back, and
- * so are the layer's corners, for the solid ones that come after it. */
-#define CORNERS 131072 /* a power of 2 */
+ * a strip of the layer that comes later as well, a bright one. So before a batch is drawn,
+ * those get their own size back (ox, oy).
+ *
+ * There are few layers and many solid triangles, so these are only told by some bits of
+ * where their corners are, until those are the same as a layer's. */
+#define LAYER_BITS 16
+#define LAYER_SLOTS 16384 /* a power of 2 */
 static struct
 {
-    uint64_t key;
-    unsigned batch, list; /* when `first` and `layer` are of now */
-    int first;            /* grown triangle * 3 + which of its corners, or -1 */
-    int layer;
-} corners[CORNERS];
-static struct
+    int at; /* in verts */
+    uint16_t bits[3];
+} solids[MAX_VERTS / 3];
+static int layers[MAX_VERTS / 3]; /* see-through triangles, in verts */
+static int nsolids, nlayers;
+static uint32_t may_be[(1 << LAYER_BITS) / 32]; /* a see-through one's corner has these bits */
+static uint32_t beside[(1 << LAYER_BITS) / 32]; /* a layer's corner has, in this list */
+static uint64_t beside_keys[LAYER_SLOTS];       /* those corners */
+static int nbeside;
+static unsigned beside_list;
+
+#define BIT(set, n) ((set)[(n) >> 5] >> ((n) & 31) & 1)
+#define SET_BIT(set, n) ((set)[(n) >> 5] |= 1u << ((n) & 31))
+
+static __forceinline uint16_t corner_bits(const Vtx *o)
 {
-    uint64_t key;         /* of all three corners */
-    int at;               /* in verts */
-    float x[3], y[3];
-    int next[3];          /* as `first`, for each corner */
-} grown[MAX_VERTS / 3];
-static int ngrown;
-static unsigned grown_batch;
+    return (uint16_t)((((uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_load_ss(&o->ox))) * 0x9E3779B1u) ^
+                       (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_load_ss(&o->oy)))) * 0x85EBCA77u >> (32 - LAYER_BITS));
+}
 
 static uint64_t corner_key(const Vtx *o)
 {
     uint32_t w[3];
     uint64_t k;
 
-    memcpy(&w[0], &o->x, 4);
-    memcpy(&w[1], &o->y, 4);
+    memcpy(&w[0], &o->ox, 4);
+    memcpy(&w[1], &o->oy, 4);
     memcpy(&w[2], &o->z, 4);
     k = (w[0] | (uint64_t)w[1] << 32) * 0x9E3779B97F4A7C15u;
     k = ((k ^ k >> 29) + w[2]) * 0xBF58476D1CE4E5B9u;
-    return k ^ k >> 32;
+    k ^= k >> 32;
+    return k != 0 ? k : 1;
 }
 
-/* what is known of a corner */
-static int corner(uint64_t key)
+/* the same for the corners in any order */
+static uint64_t triangle_key(const Vtx *o)
 {
-    int n = (int)(key & (CORNERS - 1));
-
-    if (corners[n].key != key)
-    {
-        corners[n].key = key;
-        corners[n].batch = corners[n].list = 0;
-    }
-    if (corners[n].batch != batch)
-    {
-        corners[n].batch = batch;
-        corners[n].first = -1;
-    }
-    if (corners[n].list != list_no)
-    {
-        corners[n].list = list_no;
-        corners[n].layer = 0;
-    }
-    return n;
+    return corner_key(&o[0]) + corner_key(&o[1]) + corner_key(&o[2]);
 }
 
-static void grow_solid(Vtx *o)
+/* is it a layer's corner? With `add`, it is from now on */
+static int beside_layer(uint64_t key, int add)
 {
-    uint64_t k[3];
-    int n[3], i, beside = 0;
+    int n = (int)(key & (LAYER_SLOTS - 1));
 
-    for (i = 0; i < 3; i++)
+    for (; beside_keys[n] != 0; n = (n + 1) & (LAYER_SLOTS - 1))
     {
-        k[i] = corner_key(&o[i]);
-        n[i] = corner(k[i]);
-        beside |= corners[n[i]].layer;
+        if (beside_keys[n] == key)
+        {
+            return 1;
+        }
     }
-    if (grown_batch != batch)
+    if (add && nbeside < LAYER_SLOTS / 2)
     {
-        grown_batch = batch;
-        ngrown = 0;
+        beside_keys[n] = key;
+        nbeside++;
     }
-    grown[ngrown].key = k[0] + k[1] + k[2]; /* the same for the corners in any order */
-    grown[ngrown].at = (int)(o - verts);
-    for (i = 0; i < 3; i++)
-    {
-        grown[ngrown].x[i] = o[i].x;
-        grown[ngrown].y[i] = o[i].y;
-        grown[ngrown].next[i] = corners[n[i]].first;
-        corners[n[i]].first = ngrown * 3 + i;
-    }
-    ngrown++;
-    if (!beside)
-    {
-        grow(o);
-    }
+    return 0;
 }
 
-/* A see-through triangle: if it is a layer on a solid one, that and those next to it get
- * their own size back. */
-static void ungrow_under(const Vtx *o)
+/* a triangle for the batch, whose vertices are at `o` */
+static __forceinline void add_solid(Vtx *o)
 {
-    uint64_t k[3], key;
-    int n[3], i, j, g;
+    solids[nsolids].at = (int)(o - verts);
+    solids[nsolids].bits[0] = corner_bits(&o[0]);
+    solids[nsolids].bits[1] = corner_bits(&o[1]);
+    solids[nsolids].bits[2] = corner_bits(&o[2]);
+    nsolids++;
+    grow(o);
+}
 
-    for (i = 0; i < 3; i++)
+static void add_layer(Vtx *o)
+{
+    layers[nlayers++] = (int)(o - verts);
+}
+
+/* The batch is about to be drawn. */
+static void settle_layers(void)
+{
+    static struct
     {
-        k[i] = corner_key(&o[i]);
-        n[i] = corner(k[i]);
-    }
-    key = k[0] + k[1] + k[2];
-    for (g = corners[n[0]].first; g >= 0 && grown[g / 3].key != key; g = grown[g / 3].next[g % 3])
+        uint64_t key;
+        int at;
+    } seen[MAX_VERTS / 3 * 2 > 65536 ? 262144 : 65536]; /* the see-through ones, by triangle_key */
+    const int slots = (int)(sizeof(seen) / sizeof(seen[0]));
+    int i, k, n, size;
+
+    if (beside_list != list_no)
     {
+        beside_list = list_no;
+        if (nbeside != 0)
+        {
+            memset(beside, 0, sizeof(beside));
+            memset(beside_keys, 0, sizeof(beside_keys));
+            nbeside = 0;
+        }
     }
-    if (g < 0)
+    if (nlayers != 0 && nsolids != 0)
+    {
+        for (size = 256; size < nlayers * 2 && size < slots; size *= 2)
+        {
+        }
+        memset(seen, 0, size * sizeof(seen[0]));
+        memset(may_be, 0, sizeof(may_be));
+        for (i = 0; i < nlayers && i < slots / 2; i++)
+        {
+            const Vtx *o = &verts[layers[i]];
+            uint64_t key = triangle_key(o);
+
+            for (k = 0; k < 3; k++)
+            {
+                n = corner_bits(&o[k]);
+                SET_BIT(may_be, n);
+            }
+            for (n = (int)(key & (size - 1)); seen[n].key != 0 && seen[n].key != key; n = (n + 1) & (size - 1))
+            {
+            }
+            seen[n].key = key;
+            seen[n].at = layers[i]; /* the last one there */
+        }
+        for (i = 0; i < nsolids; i++)
+        {
+            if (BIT(may_be, solids[i].bits[0]) && BIT(may_be, solids[i].bits[1]) && BIT(may_be, solids[i].bits[2]))
+            {
+                const Vtx *o = &verts[solids[i].at];
+                uint64_t key = triangle_key(o);
+
+                for (n = (int)(key & (size - 1)); seen[n].key != 0 && seen[n].key != key; n = (n + 1) & (size - 1))
+                {
+                }
+                if (seen[n].key == key && seen[n].at > solids[i].at)
+                {
+                    for (k = 0; k < 3; k++)
+                    {
+                        SET_BIT(beside, solids[i].bits[k]);
+                        beside_layer(corner_key(&o[k]), 1);
+                    }
+                }
+            }
+        }
+    }
+    if (nbeside != 0)
+    {
+        for (i = 0; i < nsolids; i++)
+        {
+            Vtx *o = &verts[solids[i].at];
+
+            if ((BIT(beside, solids[i].bits[0]) && beside_layer(corner_key(&o[0]), 0)) ||
+                (BIT(beside, solids[i].bits[1]) && beside_layer(corner_key(&o[1]), 0)) ||
+                (BIT(beside, solids[i].bits[2]) && beside_layer(corner_key(&o[2]), 0)))
+            {
+                for (k = 0; k < 3; k++)
+                {
+                    o[k].x = o[k].ox;
+                    o[k].y = o[k].oy;
+                }
+            }
+        }
+    }
+    nsolids = nlayers = 0;
+}
+
+/* ---- the sky ---- */
+
+/* The sky is one picture cut into tiles, and so are the hills around a level. A tile ends at one
+ * texel and the next one begins at the one after it (63 and 64), and with filtering each kept to
+ * its own: the tiles could be told apart. Here tiles of a picture that share a corner get the same
+ * place in the picture there, and their texels may come from anywhere in it.
+ *
+ * Tiles outside the screen are not drawn, so which ones share a corner changes as the camera
+ * turns, and the sky would tremble. The place that the most tiles agreed on is kept for each.
+ *
+ * The water of So Cal is the same, but its picture goes round in both directions (set_scroll). */
+#define TILES 8192      /* triangles */
+#define TILE_SLOTS 8192 /* a power of 2 */
+#define TILE_GAP 2      /* texels */
+#define TILE_FORGET 1000 /* ms without a sky: another level may have another picture there */
+static int tiles[TILES], ntiles; /* where they are in verts */
+static struct
+{
+    short u, w, h; /* of a picture that goes round: its first column, and its size (0: it does not) */
+} tile_round[TILES];
+
+typedef struct
+{
+    uint32_t key[5]; /* Vtx.tex, clut, twin, and the texels of the corners */
+    int used, around;
+    int count[3];
+    float to[3][2];
+    float u0, v0, u1, v1;
+} KeptTile;
+static KeptTile kept[TILE_SLOTS];
+static int nkept;
+
+static KeptTile *kept_tile(const Vtx *o)
+{
+    uint32_t key[5], h = 0;
+    int i;
+
+    key[0] = o->tex;
+    key[1] = o->clut;
+    key[2] = o->twin;
+    key[3] = (uint32_t)o[0].u | (uint32_t)o[0].v << 8 | (uint32_t)o[1].u << 16 | (uint32_t)o[1].v << 24;
+    key[4] = (uint32_t)o[2].u | (uint32_t)o[2].v << 8;
+    for (i = 0; i < 5; i++)
+    {
+        h = (h ^ key[i]) * 0x9E3779B1u;
+        h ^= h >> 15;
+    }
+    for (h &= TILE_SLOTS - 1; kept[h].used; h = (h + 1) & (TILE_SLOTS - 1))
+    {
+        if (memcmp(kept[h].key, key, sizeof(key)) == 0)
+        {
+            return &kept[h];
+        }
+    }
+    memcpy(kept[h].key, key, sizeof(key));
+    nkept++;
+    return &kept[h]; /* a new one: used is 0 */
+}
+
+static int tile_of(int *up, int t)
+{
+    while (up[t] != t)
+    {
+        t = up[t] = up[up[t]];
+    }
+    return t;
+}
+
+static void join_tiles(void)
+{
+    static int first[TILE_SLOTS], next[TILES * 3], up[TILES];
+    static float to[TILES * 3][2];
+    static int counts[TILES * 3];
+    static DWORD last;
+    static struct
+    {
+        float u0, v0, u1, v1;
+        int count, around;
+    } sheet[TILES];
+    static char around[TILES]; /* the picture goes on from its right side to its left */
+    int i, j, k, n = ntiles;
+    DWORD now;
+
+    ntiles = 0;
+    if (n < 2)
     {
         return;
     }
-    for (i = 0; i < 3; i++)
+    now = GetTickCount();
+    if (now - last > TILE_FORGET || nkept > TILE_SLOTS / 2)
     {
-        corners[n[i]].layer = 1;
-        for (g = corners[n[i]].first; g >= 0; g = grown[g / 3].next[g % 3])
+        memset(kept, 0, sizeof(kept));
+        nkept = 0;
+    }
+    last = now;
+    memset(first, -1, sizeof(first));
+    memset(around, 0, sizeof(around));
+    for (i = 0; i < n; i++)
+    {
+        up[i] = i;
+    }
+    for (i = 0; i < n * 3; i++)
+    {
+        const Vtx *a = &verts[tiles[i / 3] + i % 3];
+        float w[3];
+        uint32_t h[3], slot;
+
+        w[0] = a->ox;
+        w[1] = a->oy;
+        w[2] = a->z;
+        memcpy(h, w, sizeof(h));
+        slot = ((h[0] * 0x9E3779B1u ^ h[1]) * 0x85EBCA77u ^ h[2]) * 0xC2B2AE3Du >> 19;
+        next[i] = first[slot];
+        first[slot] = i;
+    }
+    for (i = 0; i < n * 3; i++)
+    {
+        const Vtx *a = &verts[tiles[i / 3] + i % 3];
+        float w[3], du = 0, dv = 0;
+        uint32_t h[3], slot;
+        int count = 0;
+
+        w[0] = a->ox;
+        w[1] = a->oy;
+        w[2] = a->z;
+        memcpy(h, w, sizeof(h));
+        slot = ((h[0] * 0x9E3779B1u ^ h[1]) * 0x85EBCA77u ^ h[2]) * 0xC2B2AE3Du >> 19;
+        for (j = first[slot]; j >= 0; j = next[j])
         {
-            for (j = 0; j < 3; j++)
+            const Vtx *b = &verts[tiles[j / 3] + j % 3];
+            float u = b->u - a->u, v = b->v - a->v;
+            float w = tile_round[i / 3].w ? tile_round[i / 3].w : 256, h = tile_round[i / 3].h;
+            int wraps = u > w / 2 || u < -w / 2;
+
+            u -= u > w / 2 ? w : u < -w / 2 ? -w : 0;
+            v -= v > h / 2 ? h : v < -h / 2 ? -h : 0;
+            if (b->ox != a->ox || b->oy != a->oy || b->z != a->z || b->tex != a->tex || b->clut != a->clut ||
+                b->twin != a->twin || u > TILE_GAP || u < -TILE_GAP || v > TILE_GAP || v < -TILE_GAP)
             {
-                verts[grown[g / 3].at + j].x = grown[g / 3].x[j];
-                verts[grown[g / 3].at + j].y = grown[g / 3].y[j];
+                continue;
             }
+            du += u;
+            dv += v;
+            count++;
+            around[i / 3] |= wraps;
+            up[tile_of(up, i / 3)] = tile_of(up, j / 3);
+        }
+        to[i][0] = a->u + du / count; /* it is there itself */
+        to[i][1] = a->v + dv / count;
+        counts[i] = count;
+    }
+    memset(sheet, 0, sizeof(sheet[0]) * n);
+    for (i = 0; i < n; i++)
+    {
+        const Vtx *o = &verts[tiles[i]];
+        int t = tile_of(up, i);
+
+        for (k = 0; k < 3; k++)
+        {
+            if (sheet[t].count == 0 && k == 0)
+            {
+                sheet[t].u0 = sheet[t].u1 = o[k].u;
+                sheet[t].v0 = sheet[t].v1 = o[k].v;
+            }
+            if (o[k].u < sheet[t].u0) sheet[t].u0 = o[k].u;
+            if (o[k].u > sheet[t].u1) sheet[t].u1 = o[k].u;
+            if (o[k].v < sheet[t].v0) sheet[t].v0 = o[k].v;
+            if (o[k].v > sheet[t].v1) sheet[t].v1 = o[k].v;
+        }
+        sheet[t].count++;
+        sheet[t].around |= around[i];
+    }
+    for (i = 0; i < n; i++)
+    {
+        Vtx *o = &verts[tiles[i]];
+        int t = tile_of(up, i);
+        KeptTile *kt = kept_tile(o);
+
+        if (!kt->used)
+        {
+            kt->used = 1;
+            kt->u0 = sheet[t].u0;
+            kt->v0 = sheet[t].v0;
+            kt->u1 = sheet[t].u1;
+            kt->v1 = sheet[t].v1;
+        }
+        kt->around |= sheet[t].around;
+        kt->u0 = min(kt->u0, sheet[t].u0);
+        kt->v0 = min(kt->v0, sheet[t].v0);
+        kt->u1 = max(kt->u1, sheet[t].u1);
+        kt->v1 = max(kt->v1, sheet[t].v1);
+        for (k = 0; k < 3; k++)
+        {
+            if (counts[i * 3 + k] > kt->count[k])
+            {
+                kt->count[k] = counts[i * 3 + k];
+                kt->to[k][0] = to[i * 3 + k][0];
+                kt->to[k][1] = to[i * 3 + k][1];
+            }
+        }
+        if (kt->count[0] < 2 && kt->count[1] < 2 && kt->count[2] < 2)
+        {
+            continue; /* no tile next to it */
+        }
+        for (k = 0; k < 3; k++)
+        {
+            o[k].u = kt->to[k][0];
+            o[k].v = kt->to[k][1];
+            if (tile_round[i].w)
+            {
+                o[k].lim[0] = (int16_t)(kt->around ? tile_round[i].u : kt->u0);
+                o[k].lim[2] = (int16_t)(kt->around ? tile_round[i].u - tile_round[i].w : kt->u1);
+                continue; /* its rows go round anyway */
+            }
+            o[k].lim[0] = (int16_t)(kt->around ? -2 : kt->u0);
+            o[k].lim[1] = (int16_t)kt->v0;
+            o[k].lim[2] = (int16_t)(kt->around ? 257 : kt->u1);
+            o[k].lim[3] = (int16_t)kt->v1;
         }
     }
 }
@@ -1420,7 +1716,14 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
     take_lock();
     if (st->textured)
     {
-        need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->v, b->v, c->v));
+        int v0 = MIN3(a->v, b->v, c->v), v1 = MAX3(a->v, b->v, c->v);
+
+        if (st->scroll_h)
+        {
+            v0 = st->scroll_v;
+            v1 = v0 + st->scroll_h - 1;
+        }
+        need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), v0, v1);
     }
     mark_dirty(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
     n = passes(st, pass, blend);
@@ -1447,18 +1750,28 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
                 o[k].unit = in[k]->es;
+                o[k].ox = o[k].x;
+                o[k].oy = o[k].y;
             }
             depths += in[0]->es != 0;
             if (st->semi)
             {
-                ungrow_under(o);
+                add_layer(o);
             }
             else if (front)
             {
-                grow_solid(o);
+                add_solid(o);
             }
         }
-        set_limits(o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
+        set_limits(st, o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
+        if (psx_opt_filter && st->exact && st->textured && ntiles < TILES &&
+            (st->scroll_h ? st->scroll_u >= 0 : a->es == 0))
+        {
+            tile_round[ntiles].u = (short)st->scroll_u;
+            tile_round[ntiles].w = (short)(st->scroll_h ? st->scroll_w : 0);
+            tile_round[ntiles].h = (short)st->scroll_h;
+            tiles[ntiles++] = (int)(o - verts);
+        }
     }
     give_lock();
 }
@@ -1476,7 +1789,7 @@ static void quad(const GpuState *st, int blend, int pass, float x0, float y0, fl
     put(&o[3], w, x1, y0, col, u1, v0);
     put(&o[4], w, x1, y1, col, u1, v1);
     put(&o[5], w, x0, y1, col, u0, v1);
-    set_limits(o, 6, (int)u0, (int)v0, (int)u1, (int)v1);
+    set_limits(st, o, 6, (int)u0, (int)v0, (int)u1, (int)v1);
 }
 
 void d3d_rect(const GpuState *st, int x, int y, int w, int h, const GpuVertex *c)
