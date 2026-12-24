@@ -80,6 +80,7 @@ And in a level:
 | Space | jump (L1 + R1) |
 | Left Shift | turbo, without pressing the gas twice |
 | Right Shift | energy shield, without its button combination |
+| M | drops a mine behind the car, without its button combination; it takes as much energy |
 | F | under a weapon upgrader: upgrades the chosen weapon, as the right button does |
 
 While a Prowler flies, W, A, S and D do not steer it; the arrows and a controller do,

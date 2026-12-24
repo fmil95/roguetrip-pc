@@ -187,8 +187,8 @@ static int cmd_polygon(const uint32_t *w)
     int textured = (op & 0x04) != 0;
     int n = quad ? 4 : 3;
     GpuVertex v[4];
-    int i, k = 0, exact = 0;
-    PsxExact e;
+    int i, k = 0, exact = 0, fixed;
+    PsxExact at[4], e;
     GpuState s;
 
     memset(v, 0, sizeof(v));
@@ -210,6 +210,8 @@ static int cmd_polygon(const uint32_t *w)
             v[i].ex = e.x + draw_ofs_x;
             v[i].ey = e.y + draw_ofs_y;
             v[i].ez = e.z;
+            at[i] = e;
+            e.scale &= ~PSX_EXACT_FIXED;
             v[i].es = e.scale > PSX_EXACT_BEHIND ? -(float)(1 << (e.scale - PSX_EXACT_BEHIND - 1)) : e.scale > 0 ? (float)(1 << (e.scale - 1)) : 0;
             exact++;
         }
@@ -248,12 +250,21 @@ static int cmd_polygon(const uint32_t *w)
     {
         trace_count(s.exact ? TR_EXACT : TR_ROUNDED, 1);
     }
+    fixed = s.exact && (at[0].scale & PSX_EXACT_FIXED) && v[0].es > 0;
     if (s.exact || poly_ok(&v[0], &v[1], &v[2]))
     {
+        if (fixed)
+        {
+            v[0].plane = v[1].plane = v[2].plane = (float)(psx_exact_plane(&at[0], &at[1], &at[2]) / v[0].es);
+        }
         render_triangle(&s, &v[0], &v[1], &v[2]);
     }
     if (quad && (s.exact || poly_ok(&v[1], &v[2], &v[3])))
     {
+        if (fixed)
+        {
+            v[1].plane = v[2].plane = v[3].plane = (float)(psx_exact_plane(&at[1], &at[2], &at[3]) / v[0].es);
+        }
         render_triangle(&s, &v[1], &v[2], &v[3]);
     }
     return k;

@@ -20,13 +20,14 @@
 #include "common.h"
 #include "main_b.h"
 #include "render.h"
+#include "game_main.h"
 
 extern "C" {
 
 #define ARCH_POLYS 45
 #define BANDS      (sizeof(bands) / sizeof(bands[0]))
 
-/* the grey bands, and the colored ones around each */
+/* the grey bands, and the colored ones around each, which are always over it */
 static const struct
 {
     u8 grey, num, by[3];
@@ -47,6 +48,7 @@ static const struct
     {32, 2, {31, 33}},
     {35, 2, {34, 36}},      /* the top */
     {38, 2, {37, 39}},      /* the inner sides */
+    {40, 2, {39, 41}},      /* under the crossbar, no band: both sides go a little through it */
     {42, 2, {41, 43}},
 };
 
@@ -70,7 +72,7 @@ static int findPolys(const PolyModel *model, const u32 **polys)
         int grey = next < BANDS && bands[next].grey == i;
 
         if (!(poly[0] & 1) || PRIM_KIND(poly[0]) != KIND_QUAD || (poly[0] & PRIM_TEXTURED) ||
-            (i != 40 && isGrey(poly[3]) != grey)) /* 40: under the crossbar, touches none */
+            (i != 40 && isGrey(poly[3]) != grey))
         {
             return 0;
         }
@@ -175,6 +177,14 @@ int rtOrderStart(const void *of, int shift)
 
     hangar = findSigns(model);
     return hangar != 0 || startArch(model, shift);
+}
+
+/* The Maul: the roofs of its gateposts and their sides, and walls with others behind them, are fewer units
+ * apart than what counts as clearly behind. As the car turned at a crossing, now one was on top and now
+ * the other. The other levels look right without this. */
+int rtFixed(void)
+{
+    return D_801B3960.level == 2 ? PSX_EXACT_FIXED : 0;
 }
 
 /* Where in the ordering table the model's polygon `at` goes, instead of otz. */

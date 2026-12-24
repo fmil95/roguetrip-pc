@@ -78,6 +78,7 @@ __declspec(dllimport) void psx_wide_buffer(int i, int *x, int *y);
 #define PSX_KEY_TURBO_START 32
 #define PSX_KEY_USE         64
 #define PSX_KEY_USE_START   128
+#define PSX_KEY_MINE        256
 __declspec(dllimport) unsigned int psx_shortcuts(int port);
 __declspec(dllimport) int psx_menu_quit(void);
 __declspec(dllimport) int psx_read_disc_file(const char *name, unsigned int offset, void *dst, unsigned int size);
@@ -85,12 +86,14 @@ __declspec(dllimport) int psx_mouse_steer(int port, int *x, int *y);
 /* Stable geometry (psxpc.h) */
 __declspec(dllimport) void psx_exact_copy(const void *dst, const void *src);
 __declspec(dllimport) void psx_exact_moved(const void *dst, const void *src);
+__declspec(dllimport) void psx_exact_moved_by(const void *dst, const void *src, float dx, float dy);
 __declspec(dllimport) void psx_exact_ldsxy3(const void *a, const void *b, const void *c);
 __declspec(dllimport) int psx_exact_has(const void *p);
 __declspec(dllimport) int psx_exact_enabled(void);
 __declspec(dllimport) float psx_exact_depth(const void *p);
 __declspec(dllimport) void psx_exact_scale(int scale);
 #define PSX_EXACT_BEHIND 32
+#define PSX_EXACT_FIXED 64
 #define PSX_EXACT_WORLD 4
 __declspec(dllimport) void psx_exact_ldtr(const void *m, const void *v);
 /* Pictures between the game's steps (psxpc.h, rt_tween.h) */

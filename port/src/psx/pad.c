@@ -292,6 +292,10 @@ unsigned int psx_shortcuts(int port)
     {
         r |= PSX_KEY_SHIELD;
     }
+    if (InterlockedExchange(&hit[port][ACT_MINE], 0))
+    {
+        r |= PSX_KEY_MINE;
+    }
     if (InterlockedExchange(&hit[port][ACT_UPGRADE], 0))
     {
         r |= PSX_KEY_USE | PSX_KEY_USE_START;

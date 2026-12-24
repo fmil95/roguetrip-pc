@@ -103,6 +103,7 @@ static const char shader_src[] =
     "    uint twin : TEXCOORD3;\n"
     "    int4 lim : TEXCOORD4; /* first and last texel: u, v, u, v */\n"
     "    float unit : TEXCOORD5; /* of the depth; 0: nothing hides it, negative: whatever is nearer does */\n"
+    "    float plane : TEXCOORD6; /* GpuVertex.plane */\n"
     "};\n"
     "struct VO\n"
     "{\n"
@@ -114,6 +115,7 @@ static const char shader_src[] =
     "    nointerpolation uint twin : TEXCOORD3;\n"
     "    nointerpolation int4 lim : TEXCOORD4;\n"
     "    float depth : TEXCOORD5; /* negative as the unit */\n"
+    "    nointerpolation float plane : TEXCOORD6;\n"
     "};\n"
     "\n"
     "VO vs_prim(VI i)\n"
@@ -131,6 +133,7 @@ static const char shader_src[] =
     "    o.twin = i.twin;\n"
     "    o.lim = i.lim;\n"
     "    o.depth = i.unit != 0.0 ? i.pos.z / i.unit : 0.0;\n"
+    "    o.plane = i.plane;\n"
     "    return o;\n"
     "}\n"
     "/* The solid ones with a depth, for the target of those: it keeps 1 / depth. */\n"
@@ -217,6 +220,12 @@ static const char shader_src[] =
     "    if (i.depth < 0.0)\n"
     "    {\n"
     "        return -i.depth * d * 0.998 > 1.0 + d;\n"
+    "    }\n"
+    "    /* of what holds still: what is nearer has to lie in its plane, or almost, as a sign on a wall does.\n"
+    "     * How far off that is does not depend on where the camera is, so nothing changes as it moves */\n"
+    "    if (i.plane * (i.depth * d - 1.0) > (PLANE_UNITS + 0.002 * i.depth) * i.depth * d)\n"
+    "    {\n"
+    "        return true;\n"
     "    }\n"
     "    return i.depth * d * NEAR_ENOUGH > 1.0 + NEAR_UNITS * d;\n"
     "}\n"
@@ -430,6 +439,7 @@ typedef struct
     uint32_t twin; /* mask x | mask y << 8 | offset x << 16 | offset y << 24 */
     int16_t lim[4]; /* first and last texel used: u, v, u, v (with FL_ROUND see set_limits) */
     float unit;     /* GpuVertex.es */
+    float plane;    /* GpuVertex.plane */
     float ox, oy;   /* x, y before grow() */
 } Vtx;
 
@@ -515,9 +525,9 @@ static ID3DBlob *compile(const char *entry, const char *target)
 {
     ID3DBlob *code = NULL, *err = NULL;
     char lines[16], mask[16], count[16];
-    /* how far behind counts as clearly: a 30th more, and 8 units */
+    /* how far behind counts as clearly: a 30th more, and 8 units; and how far off its plane, for what holds still */
     const D3D_SHADER_MACRO defs[] = {{"VRAM_H", lines}, {"VRAM_YMASK", mask}, {"SAMPLES", count},
-                                     {"NEAR_ENOUGH", "(30.0 / 31.0)"}, {"NEAR_UNITS", "8.0"}, {NULL, NULL}};
+                                     {"NEAR_ENOUGH", "(30.0 / 31.0)"}, {"NEAR_UNITS", "8.0"}, {"PLANE_UNITS", "1.0"}, {NULL, NULL}};
     HRESULT hr;
 
     snprintf(lines, sizeof(lines), "%d", psx_vram_h);
@@ -610,6 +620,7 @@ static int create_objects(void)
         {"TEXCOORD", 3, DXGI_FORMAT_R32_UINT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 4, DXGI_FORMAT_R16G16B16A16_SINT, 0, 44, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 5, DXGI_FORMAT_R32_FLOAT, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 6, DXGI_FORMAT_R32_FLOAT, 0, 56, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
     static const float zero[4] = {0, 0, 0, 0};
     D3D11_BUFFER_DESC bd;
@@ -1197,6 +1208,7 @@ static void put(Vtx *o, const uint32_t w[3], float x, float y, const GpuVertex *
     o->clut = w[1];
     o->twin = w[2];
     o->unit = 0;
+    o->plane = 0;
     o->ox = x;
     o->oy = y;
 }
@@ -1750,6 +1762,7 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 o[k].y = in[k]->ey;
                 o[k].z = in[k]->ez;
                 o[k].unit = in[k]->es;
+                o[k].plane = in[k]->plane;
                 o[k].ox = o[k].x;
                 o[k].oy = o[k].y;
             }

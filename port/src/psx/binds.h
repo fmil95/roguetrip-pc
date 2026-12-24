@@ -29,6 +29,7 @@ enum
     ACT_PREVIOUS,
     ACT_NEXT,
     ACT_UPGRADE,
+    ACT_MINE,
     ACTIONS
 };
 

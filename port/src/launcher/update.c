@@ -36,11 +36,6 @@ static char base[MAX_PATH];
 static char version[64], url[1024], error[256];
 static unsigned long zip_size;
 
-const char *update_version(void)
-{
-    return version;
-}
-
 const char *update_error(void)
 {
     return error;

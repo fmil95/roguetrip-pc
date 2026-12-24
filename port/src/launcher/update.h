@@ -19,7 +19,6 @@ void update_check(HWND hwnd);
 void update_install(HWND hwnd, const char *dir);
 /* Deletes what the last update left: the old launcher.exe could not while it ran. */
 void update_clean(const char *dir);
-const char *update_version(void); /* what UPDATE_FOUND found */
-const char *update_error(void);   /* why UPDATE_FAILED */
+const char *update_error(void); /* why UPDATE_FAILED */
 
 #endif
