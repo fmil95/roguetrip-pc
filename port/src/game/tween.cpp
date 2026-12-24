@@ -694,8 +694,7 @@ static Label *labelOf(u32 prim)
 /* ---- the picture ---- */
 
 #define OT_LEN 0x600
-/* two pictures, as one is drawn while the next is made. Smaller than the game's, for all to fit
- * in what exact.c remembers */
+/* two pictures, as one is drawn while the next is made */
 #define PRIMS (FRAME_PRIMS - 0x20000)
 static struct
 {

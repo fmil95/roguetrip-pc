@@ -1082,8 +1082,13 @@ void psx_park_until(int (*cond)(void *), void *arg)
         return; /* done, or inside an interrupt (which must not wait) */
     }
     LeaveCriticalSection(&cpu);
-    while (!cond(arg))
+    for (;;)
     {
+        ResetEvent(irq_done); /* before the look: what comes after it ends the wait */
+        if (cond(arg))
+        {
+            break;
+        }
         SetEvent(hw_wake);
         WaitForSingleObject(irq_done, 1);
     }
@@ -1341,6 +1346,12 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
     psx_exact_draw = render_init(render_hw, render_scale) && psx_exact_draw; /* the software renderer has no use for it */
     psx_fps60 = psx_setting("fps_limit", 60) >= 60;
     psx_exact_on = psx_exact_draw || psx_fps60; /* pictures between steps move what was drawn */
+    if (psx_exact_on)
+    {
+        const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)module;
+
+        psx_exact_init(module, ((const IMAGE_NT_HEADERS *)((const char *)module + dos->e_lfanew))->OptionalHeader.SizeOfImage);
+    }
     psx_gte_init();
     trace_init();
     psx_prim_base = (u_char *)module;

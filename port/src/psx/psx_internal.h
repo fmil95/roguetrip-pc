@@ -135,7 +135,9 @@ extern int psx_opt_filter;    /* filter=: 1 (bilinear) smooths textures (hardwar
 extern int psx_exact_on;      /* the exact positions of vertices are kept, with their depth (exact.c) */
 extern int psx_fps60;         /* fps_limit=60: pictures between the game's steps (tween.cpp) */
 extern int psx_exact_draw;    /* stable_geometry=: 1 draws polygons from them */
+void psx_exact_init(const void *base, uint32_t size);
 void psx_exact_frame(void);
+void psx_exact_soon(const void *p); /* the packet there is to be decoded next */
 void psx_quit(void); /* closes the game */
 extern int psx_opt_antialias; /* antialias=: 0, 2, 4 or 8 samples a pixel (hardware renderer) */
 extern int psx_opt_vsync;     /* vsync=: 1 waits for the monitor's refresh (hardware renderer) */

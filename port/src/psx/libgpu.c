@@ -5,6 +5,7 @@
  * rectangles, lines and VRAM transfers, so a hardware backend can replace
  * the software one without touching this file.
  */
+#include <emmintrin.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -482,6 +483,15 @@ void DrawOTag(u_long *p)
     render_list(1);
     while (t != NULL)
     {
+        /* the list goes all over memory: the next one is fetched while this one is drawn */
+        if (t->addr != PSX_PRIM_END)
+        {
+            const char *next = (const char *)(psx_prim_base + t->addr);
+
+            _mm_prefetch(next, _MM_HINT_T0);
+            _mm_prefetch(next + 60, _MM_HINT_T0);
+            psx_exact_soon(next);
+        }
         if (t->len != 0)
         {
             run_commands((const uint32_t *)t + 1, t->len);

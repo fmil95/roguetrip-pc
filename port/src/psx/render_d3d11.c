@@ -949,6 +949,7 @@ static int draw_depths(void)
 }
 
 static void join_tiles(void);
+static void settle_layers(void);
 
 /* Draws the batched primitives. */
 static void flush(void)
@@ -964,6 +965,7 @@ static void flush(void)
         depths = nranges = 0;
         return;
     }
+    settle_layers();
     join_tiles();
     if (FAILED(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
     {
@@ -1237,183 +1239,217 @@ static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
 /* Models do not always meet to the last bit: a corner of one may lie on another's
  * edge, rounded to a whole unit. Moves the edges of an exact triangle out by about
  * a unit, so that nothing shows between them. */
-#define GROW_UNIT 220.0 /* a unit's size on the screen at a depth of 1 */
-#define GROW_MAX 1.0   /* of the PS1's pixels */
-static double root(double v)
-{
-    __m128d r = _mm_set_sd(v);
+#define GROW_UNIT 220.0f /* a unit's size on the screen at a depth of 1 */
+#define GROW_MAX 1.0f   /* of the PS1's pixels */
+#define TURN(v) _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 0, 2, 1)) /* each corner's next one */
+#define BACK(v) _mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 1, 0, 2)) /* and the one before */
 
-    return _mm_cvtsd_f64(_mm_sqrt_sd(r, r)); /* sqrt() is a call */
-}
-
+/* the three corners at once */
 static void grow(Vtx *o)
 {
-    double nx[3], ny[3], x[3], y[3];
-    double area = ((double)o[1].x - o[0].x) * ((double)o[2].y - o[0].y) - ((double)o[1].y - o[0].y) * ((double)o[2].x - o[0].x);
-    double least = 0.5 / scale;
-    int i;
+    __m128 x = _mm_setr_ps(o[0].x, o[1].x, o[2].x, 0), y = _mm_setr_ps(o[0].y, o[1].y, o[2].y, 0);
+    __m128 z = _mm_setr_ps(o[0].z, o[1].z, o[2].z, 1);
+    /* the edge from each corner to the next: which way is out */
+    __m128 dx = _mm_sub_ps(TURN(x), x), dy = _mm_sub_ps(TURN(y), y);
+    __m128 len2 = _mm_add_ps(_mm_mul_ps(dx, dx), _mm_mul_ps(dy, dy));
+    __m128 cross = _mm_sub_ps(_mm_mul_ps(dx, TURN(dy)), _mm_mul_ps(dy, TURN(dx)));
+    __m128 out, nx, ny, px, py, by, d;
+    float area = _mm_cvtss_f32(cross), move[4];
 
-    if (area < 0.01 && area > -0.01)
+    if ((area < 0.01f && area > -0.01f) || (_mm_movemask_ps(_mm_cmplt_ps(len2, _mm_set1_ps(1e-12f))) & 7))
     {
         return;
     }
-    for (i = 0; i < 3; i++)
-    {
-        /* the edge from corner i to the next: which way is out */
-        const Vtx *a = &o[i], *b = &o[(i + 1) % 3];
-        double dx = (double)b->x - a->x, dy = (double)b->y - a->y;
-        double len = root(dx * dx + dy * dy);
-
-        if (len < 1e-6)
-        {
-            return;
-        }
-        len = area > 0 ? len : -len;
-        nx[i] = dy / len;
-        ny[i] = -dx / len;
-    }
-    for (i = 0; i < 3; i++)
-    {
-        int p = (i + 2) % 3;
-        double by = GROW_UNIT / o[i].z;
-        double d = 1.0 + nx[p] * nx[i] + ny[p] * ny[i];
-
-        by = by < least ? least : by > GROW_MAX ? GROW_MAX : by;
-        d = by / (d < 0.25 ? 0.25 : d); /* a sharp corner does not go far */
-        x[i] = o[i].x + (nx[p] + nx[i]) * d;
-        y[i] = o[i].y + (ny[p] + ny[i]) * d;
-    }
-    for (i = 0; i < 3; i++)
-    {
-        o[i].x = (float)x[i];
-        o[i].y = (float)y[i];
-    }
+    out = _mm_div_ps(_mm_set1_ps(area > 0 ? 1.0f : -1.0f), _mm_sqrt_ps(len2));
+    nx = _mm_mul_ps(dy, out);
+    ny = _mm_mul_ps(dx, _mm_sub_ps(_mm_setzero_ps(), out));
+    px = BACK(nx);
+    py = BACK(ny);
+    by = _mm_min_ps(_mm_max_ps(_mm_div_ps(_mm_set1_ps(GROW_UNIT), z), _mm_set1_ps(0.5f / scale)), _mm_set1_ps(GROW_MAX));
+    d = _mm_add_ps(_mm_set1_ps(1), _mm_add_ps(_mm_mul_ps(px, nx), _mm_mul_ps(py, ny)));
+    d = _mm_div_ps(by, _mm_max_ps(d, _mm_set1_ps(0.25f))); /* a sharp corner does not go far */
+    _mm_storeu_ps(move, _mm_add_ps(x, _mm_mul_ps(_mm_add_ps(px, nx), d)));
+    o[0].x = move[0];
+    o[1].x = move[1];
+    o[2].x = move[2];
+    _mm_storeu_ps(move, _mm_add_ps(y, _mm_mul_ps(_mm_add_ps(py, ny), d)));
+    o[0].y = move[0];
+    o[1].y = move[1];
+    o[2].y = move[2];
 }
 
 /* Some models have a see-through layer right on top of a solid one (the foam of So Cal's
  * wave). A solid triangle there, or one next to it, must keep its size: grown over its
  * neighbor it would wipe out a strip of the layer that is there already, a dark line, or get
- * a strip of the layer that comes later as well, a bright one. So the grown triangles not
- * sent off yet are remembered by their corners, for a layer to give them their size back, and
- * so are the layer's corners, for the solid ones that come after it. */
-#define CORNERS 65536 /* a power of 2 */
+ * a strip of the layer that comes later as well, a bright one. So before a batch is drawn,
+ * those get their own size back (ox, oy).
+ *
+ * There are few layers and many solid triangles, so these are only told by some bits of
+ * where their corners are, until those are the same as a layer's. */
+#define LAYER_BITS 16
+#define LAYER_SLOTS 16384 /* a power of 2 */
 static struct
 {
-    uint64_t key;
-    unsigned batch, list; /* when `first` and `layer` are of now */
-    int first;            /* grown triangle * 3 + which of its corners, or -1 */
-    int layer;
-} corners[CORNERS];
-static struct
+    int at; /* in verts */
+    uint16_t bits[3];
+} solids[MAX_VERTS / 3];
+static int layers[MAX_VERTS / 3]; /* see-through triangles, in verts */
+static int nsolids, nlayers;
+static uint32_t may_be[(1 << LAYER_BITS) / 32]; /* a see-through one's corner has these bits */
+static uint32_t beside[(1 << LAYER_BITS) / 32]; /* a layer's corner has, in this list */
+static uint64_t beside_keys[LAYER_SLOTS];       /* those corners */
+static int nbeside;
+static unsigned beside_list;
+
+#define BIT(set, n) ((set)[(n) >> 5] >> ((n) & 31) & 1)
+#define SET_BIT(set, n) ((set)[(n) >> 5] |= 1u << ((n) & 31))
+
+static __forceinline uint16_t corner_bits(const Vtx *o)
 {
-    uint64_t key;         /* of all three corners */
-    int at;               /* in verts */
-    float x[3], y[3];
-    int next[3];          /* as `first`, for each corner */
-} grown[MAX_VERTS / 3];
-static int ngrown;
-static unsigned grown_batch;
+    return (uint16_t)((((uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_load_ss(&o->ox))) * 0x9E3779B1u) ^
+                       (uint32_t)_mm_cvtsi128_si32(_mm_castps_si128(_mm_load_ss(&o->oy)))) * 0x85EBCA77u >> (32 - LAYER_BITS));
+}
 
 static uint64_t corner_key(const Vtx *o)
 {
     uint32_t w[3];
     uint64_t k;
 
-    memcpy(&w[0], &o->x, 4);
-    memcpy(&w[1], &o->y, 4);
+    memcpy(&w[0], &o->ox, 4);
+    memcpy(&w[1], &o->oy, 4);
     memcpy(&w[2], &o->z, 4);
     k = (w[0] | (uint64_t)w[1] << 32) * 0x9E3779B97F4A7C15u;
     k = ((k ^ k >> 29) + w[2]) * 0xBF58476D1CE4E5B9u;
-    return k ^ k >> 32;
+    k ^= k >> 32;
+    return k != 0 ? k : 1;
 }
 
-/* what is known of a corner */
-static int corner(uint64_t key)
+/* the same for the corners in any order */
+static uint64_t triangle_key(const Vtx *o)
 {
-    int n = (int)(key & (CORNERS - 1));
-
-    if (corners[n].key != key)
-    {
-        corners[n].key = key;
-        corners[n].batch = corners[n].list = 0;
-    }
-    if (corners[n].batch != batch)
-    {
-        corners[n].batch = batch;
-        corners[n].first = -1;
-    }
-    if (corners[n].list != list_no)
-    {
-        corners[n].list = list_no;
-        corners[n].layer = 0;
-    }
-    return n;
+    return corner_key(&o[0]) + corner_key(&o[1]) + corner_key(&o[2]);
 }
 
-static void grow_solid(Vtx *o)
+/* is it a layer's corner? With `add`, it is from now on */
+static int beside_layer(uint64_t key, int add)
 {
-    uint64_t k[3];
-    int n[3], i, beside = 0;
+    int n = (int)(key & (LAYER_SLOTS - 1));
 
-    for (i = 0; i < 3; i++)
+    for (; beside_keys[n] != 0; n = (n + 1) & (LAYER_SLOTS - 1))
     {
-        k[i] = corner_key(&o[i]);
-        n[i] = corner(k[i]);
-        beside |= corners[n[i]].layer;
-    }
-    if (grown_batch != batch)
-    {
-        grown_batch = batch;
-        ngrown = 0;
-    }
-    grown[ngrown].key = k[0] + k[1] + k[2]; /* the same for the corners in any order */
-    grown[ngrown].at = (int)(o - verts);
-    for (i = 0; i < 3; i++)
-    {
-        grown[ngrown].x[i] = o[i].x;
-        grown[ngrown].y[i] = o[i].y;
-        grown[ngrown].next[i] = corners[n[i]].first;
-        corners[n[i]].first = ngrown * 3 + i;
-    }
-    ngrown++;
-    if (!beside)
-    {
-        grow(o);
-    }
-}
-
-/* A see-through triangle: if it is a layer on a solid one, that and those next to it get
- * their own size back. */
-static void ungrow_under(const Vtx *o)
-{
-    uint64_t k[3], key;
-    int n[3], i, j, g;
-
-    for (i = 0; i < 3; i++)
-    {
-        k[i] = corner_key(&o[i]);
-        n[i] = corner(k[i]);
-    }
-    key = k[0] + k[1] + k[2];
-    for (g = corners[n[0]].first; g >= 0 && grown[g / 3].key != key; g = grown[g / 3].next[g % 3])
-    {
-    }
-    if (g < 0)
-    {
-        return;
-    }
-    for (i = 0; i < 3; i++)
-    {
-        corners[n[i]].layer = 1;
-        for (g = corners[n[i]].first; g >= 0; g = grown[g / 3].next[g % 3])
+        if (beside_keys[n] == key)
         {
-            for (j = 0; j < 3; j++)
+            return 1;
+        }
+    }
+    if (add && nbeside < LAYER_SLOTS / 2)
+    {
+        beside_keys[n] = key;
+        nbeside++;
+    }
+    return 0;
+}
+
+/* a triangle for the batch, whose vertices are at `o` */
+static __forceinline void add_solid(Vtx *o)
+{
+    solids[nsolids].at = (int)(o - verts);
+    solids[nsolids].bits[0] = corner_bits(&o[0]);
+    solids[nsolids].bits[1] = corner_bits(&o[1]);
+    solids[nsolids].bits[2] = corner_bits(&o[2]);
+    nsolids++;
+    grow(o);
+}
+
+static void add_layer(Vtx *o)
+{
+    layers[nlayers++] = (int)(o - verts);
+}
+
+/* The batch is about to be drawn. */
+static void settle_layers(void)
+{
+    static struct
+    {
+        uint64_t key;
+        int at;
+    } seen[MAX_VERTS / 3 * 2 > 65536 ? 262144 : 65536]; /* the see-through ones, by triangle_key */
+    const int slots = (int)(sizeof(seen) / sizeof(seen[0]));
+    int i, k, n, size;
+
+    if (beside_list != list_no)
+    {
+        beside_list = list_no;
+        if (nbeside != 0)
+        {
+            memset(beside, 0, sizeof(beside));
+            memset(beside_keys, 0, sizeof(beside_keys));
+            nbeside = 0;
+        }
+    }
+    if (nlayers != 0 && nsolids != 0)
+    {
+        for (size = 256; size < nlayers * 2 && size < slots; size *= 2)
+        {
+        }
+        memset(seen, 0, size * sizeof(seen[0]));
+        memset(may_be, 0, sizeof(may_be));
+        for (i = 0; i < nlayers && i < slots / 2; i++)
+        {
+            const Vtx *o = &verts[layers[i]];
+            uint64_t key = triangle_key(o);
+
+            for (k = 0; k < 3; k++)
             {
-                verts[grown[g / 3].at + j].x = grown[g / 3].x[j];
-                verts[grown[g / 3].at + j].y = grown[g / 3].y[j];
+                n = corner_bits(&o[k]);
+                SET_BIT(may_be, n);
+            }
+            for (n = (int)(key & (size - 1)); seen[n].key != 0 && seen[n].key != key; n = (n + 1) & (size - 1))
+            {
+            }
+            seen[n].key = key;
+            seen[n].at = layers[i]; /* the last one there */
+        }
+        for (i = 0; i < nsolids; i++)
+        {
+            if (BIT(may_be, solids[i].bits[0]) && BIT(may_be, solids[i].bits[1]) && BIT(may_be, solids[i].bits[2]))
+            {
+                const Vtx *o = &verts[solids[i].at];
+                uint64_t key = triangle_key(o);
+
+                for (n = (int)(key & (size - 1)); seen[n].key != 0 && seen[n].key != key; n = (n + 1) & (size - 1))
+                {
+                }
+                if (seen[n].key == key && seen[n].at > solids[i].at)
+                {
+                    for (k = 0; k < 3; k++)
+                    {
+                        SET_BIT(beside, solids[i].bits[k]);
+                        beside_layer(corner_key(&o[k]), 1);
+                    }
+                }
             }
         }
     }
+    if (nbeside != 0)
+    {
+        for (i = 0; i < nsolids; i++)
+        {
+            Vtx *o = &verts[solids[i].at];
+
+            if ((BIT(beside, solids[i].bits[0]) && beside_layer(corner_key(&o[0]), 0)) ||
+                (BIT(beside, solids[i].bits[1]) && beside_layer(corner_key(&o[1]), 0)) ||
+                (BIT(beside, solids[i].bits[2]) && beside_layer(corner_key(&o[2]), 0)))
+            {
+                for (k = 0; k < 3; k++)
+                {
+                    o[k].x = o[k].ox;
+                    o[k].y = o[k].oy;
+                }
+            }
+        }
+    }
+    nsolids = nlayers = 0;
 }
 
 /* ---- the sky ---- */
@@ -1720,11 +1756,11 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
             depths += in[0]->es != 0;
             if (st->semi)
             {
-                ungrow_under(o);
+                add_layer(o);
             }
             else if (front)
             {
-                grow_solid(o);
+                add_solid(o);
             }
         }
         set_limits(st, o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
