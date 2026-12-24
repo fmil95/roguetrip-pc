@@ -114,6 +114,124 @@ static int fix_money(uint32_t *n)
     return 1;
 }
 
+/* The round corners of Eternal Acres: near the camera, the wall on top of them stands 16 units further in
+ * than the straight ones at both sides, and through the step between them one sees out of the level. In the
+ * models for far away they do meet. Here the wall's ends go to where the straight ones are (4 units past the
+ * corner's origin, 16 further out and down). The fourth corner has a tower, whose sides end 8 units before
+ * the straight walls: they go to just behind them. `n` is a model; its points are from the corner's origin. */
+#define CORNER_SIZE   512 /* where the wall is */
+#define CORNER_BEFORE 2   /* where it begins, before the origin */
+#define CORNER_FOOT   512 /* heights: of the wall's foot, which the slope ends at too, and of the ends' others */
+#define CORNER_MIDDLE 608
+#define CORNER_TOP    800
+#define TOWER_SIZE    520
+#define TOWER_REACH   12
+#define MAX_CORNERS   16
+#define CORNER_POINTS 256
+
+typedef struct
+{
+    int16_t x, y, z, pad;
+} Point;
+
+static Point corner_points[MAX_CORNERS][CORNER_POINTS];
+static int corners;
+
+static int is_end(const Point *v)
+{
+    int x = v->x < 0 ? -v->x : v->x, y = v->y < 0 ? -v->y : v->y;
+
+    return (x == CORNER_SIZE && y == CORNER_BEFORE) || (y == CORNER_SIZE && x == CORNER_BEFORE);
+}
+
+static int is_tower_end(const Point *v)
+{
+    int x = v->x < 0 ? -v->x : v->x, y = v->y < 0 ? -v->y : v->y;
+
+    return (x == TOWER_SIZE && y == 0) || (y == TOWER_SIZE && x == 0);
+}
+
+static void fix_corner(uint32_t *n)
+{
+    unsigned count = ((unsigned char *)n)[0x12], i, k, pass, used = 0, tops = 0, tower_tops = 0;
+    const Point *v = (const Point *)n[1];
+    Point *own = corner_points[corners];
+    uint16_t from[CORNER_POINTS];
+
+    if (corners == MAX_CORNERS)
+    {
+        return;
+    }
+    /* first whether it is one, and then its polygons get points of its own, as others share them */
+    for (pass = 0; pass < 2; pass++)
+    {
+        uint32_t *q = (uint32_t *)n[3];
+
+        for (i = 0; i < count; i++, q += q[0] >> 12 & 15)
+        {
+            uint16_t *at = (uint16_t *)&q[1];
+            unsigned size = (q[0] & 1) ? 4 : 3, wall = 0;
+
+            if ((q[0] >> 12 & 15) == 0 || (size == 4 && (q[0] & 15) != 3))
+            {
+                return; /* no plain polygon: not a corner */
+            }
+            for (k = 0; k < size; k++)
+            {
+                const Point *c = &v[at[k]];
+
+                if (pass == 0 && (at[k] >= 0x8000 || (size_t)((unsigned char *)c - rt_low_ram) >= RT_LOW_RAM_SIZE - sizeof(*c)))
+                {
+                    return;
+                }
+                wall |= is_end(c) && c->z == CORNER_MIDDLE;
+                tops += pass == 0 && is_end(c) && c->z == CORNER_TOP;
+                tower_tops += pass == 0 && is_tower_end(c) && c->z == CORNER_TOP;
+            }
+            for (k = 0; pass == 1 && k < size; k++)
+            {
+                /* the foot is of the slope as well, where it stays: the wall's has the high bit */
+                int moves = is_end(&v[at[k]]) && (v[at[k]].z > CORNER_FOOT || (wall && v[at[k]].z == CORNER_FOOT));
+                uint16_t key = at[k] | (moves ? 0x8000 : 0);
+                unsigned j = 0;
+
+                while (j < used && from[j] != key)
+                {
+                    j++;
+                }
+                if (j == used)
+                {
+                    Point *o = &own[used];
+
+                    from[used++] = key;
+                    *o = v[at[k]];
+                    if (tower_tops != 0 && is_tower_end(o))
+                    {
+                        o->x += o->x > 0 ? TOWER_REACH : o->x < 0 ? -TOWER_REACH : 0;
+                        o->y += o->y > 0 ? TOWER_REACH : o->y < 0 ? -TOWER_REACH : 0;
+                    }
+                    else if (moves)
+                    {
+                        int16_t *out = o->x == CORNER_SIZE || o->x == -CORNER_SIZE ? &o->x : &o->y;
+                        int16_t *along = out == &o->x ? &o->y : &o->x;
+
+                        *out += *out > 0 ? 16 : -16;
+                        *along = *along > 0 ? -4 : 4;
+                        o->z -= o->z == CORNER_FOOT ? 16 : 0;
+                    }
+                }
+                at[k] = (uint16_t)j;
+            }
+        }
+        if (pass == 0 && (tops + tower_tops != 2 || count * 4 > CORNER_POINTS))
+        {
+            return;
+        }
+    }
+    n[1] = (uint32_t)own;
+    corners++;
+}
+
 /* the node kinds are those of the decomp's src/main/model_walk.h */
 extern "C" void rt_model_relocate(void *file)
 {
@@ -121,7 +239,8 @@ extern "C" void rt_model_relocate(void *file)
     uint32_t *list;
     unsigned nodes = 0;
     static uint32_t *frames[256], *pickups[256];
-    int frames_count = 0, pickups_count = 0, money = 0;
+    static uint32_t *models[8192];
+    int frames_count = 0, pickups_count = 0, models_count = 0, money = 0;
 
     if (f[0] != FILE_MAGIC)
     {
@@ -157,6 +276,10 @@ extern "C" void rt_model_relocate(void *file)
                 fix(&n[1]);
                 fix(&n[2]);
                 fix(&n[3]);
+                if (models_count < 8192)
+                {
+                    models[models_count++] = n;
+                }
                 break;
             case 10: /* the same with a grid, drawn after the others */
                 fix(&n[1]);
@@ -221,12 +344,17 @@ extern "C" void rt_model_relocate(void *file)
             money += fix_money(frames[i]);
         }
     }
+    corners = 0;
+    for (int i = 0; i < models_count; i++)
+    {
+        fix_corner(models[i]);
+    }
     rt_stinger_new_file();
     for (int i = 0; i < pickups_count; i++)
     {
         rt_stinger_node(pickups[i]);
     }
-    psx_log("model file: %u nodes, %d grid pointers, %d money pickups fixed, %d Stinger darts turn\n", nodes, grids, money,
-            rt_stinger_darts());
+    psx_log("model file: %u nodes, %d grid pointers, %d money pickups fixed, %d Stinger darts turn, %d corners closed\n", nodes, grids, money,
+            rt_stinger_darts(), corners);
     grids = 0;
 }
