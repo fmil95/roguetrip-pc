@@ -156,7 +156,7 @@ the bottom left), commit and push, and run
     python port/tools/package.py --publish
 
 It builds both versions from scratch, packs each into a `.zip` in `build/package`, and
-makes the GitHub release, with that version as its tag (`Beta 2` is `beta-2`) and
+makes the GitHub release, with that version as its tag (`Beta 2` is `beta-2`, `Beta (hotfix 1)` is `beta-hotfix-1`) and
 `port/tools/release.md` as its text. Without `--publish` it only makes the files.
 
 The launcher takes the newest release, prereleases too, and any tag that is

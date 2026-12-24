@@ -3,8 +3,8 @@
     python port/tools/package.py              the .zip files, in build/package
     python port/tools/package.py --publish    and the release, for everyone to see
 
-The tag is PORT_VERSION in CMakeLists.txt ("Beta 2" is beta-2: the launcher compares
-them to know of updates), and the release's text is release.md, next to this file.
+The tag is PORT_VERSION in CMakeLists.txt ("Beta 2" is beta-2, "Beta (hotfix 1)" is
+beta-hotfix-1: the launcher compares them to know of updates), and the release's text is release.md, next to this file.
 
 --publish needs all changes to be committed and pushed. It uses GitHub's program, gh;
 without it, it opens the page for a new release, filled in, to drop the files on.
@@ -134,7 +134,7 @@ def publish(title, tag, zips):
 
 
 def tag_of(name):
-    return name.lower().replace(" ", "-")
+    return name.lower().replace(" ", "-").replace("(", "").replace(")", "")
 
 
 def main():

@@ -172,19 +172,27 @@ static int json_string(const char *p, char *out, size_t size)
     return 1;
 }
 
-/* A tag has no spaces: "Beta 2" and beta-2 are the same. */
+/* A tag has no spaces or parentheses: "Beta (hotfix 1)" and beta-hotfix-1 are the same. */
 static int same_version(const char *a, const char *b)
 {
-    for (; *a != 0 && *b != 0; a++, b++)
+    for (;; a++, b++)
     {
-        int x = *a == ' ' ? '-' : tolower((unsigned char)*a), y = *b == ' ' ? '-' : tolower((unsigned char)*b);
+        int x, y;
+
+        a += strspn(a, "()");
+        b += strspn(b, "()");
+        if (*a == 0 || *b == 0)
+        {
+            return *a == *b;
+        }
+        x = *a == ' ' ? '-' : tolower((unsigned char)*a);
+        y = *b == ' ' ? '-' : tolower((unsigned char)*b);
 
         if (x != y)
         {
             return 0;
         }
     }
-    return *a == *b;
 }
 
 static int for_this_build(const char *name)
