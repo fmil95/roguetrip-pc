@@ -4,7 +4,7 @@ set(CMAKE_CONFIGURATION_TYPES "Release;Debug" CACHE STRING "Builds" FORCE)
 project(roguetrip_pc C CXX ASM_MASM)
 # What the launcher shows. A release on GitHub with another tag is an update to it
 # ("Beta 2" is the tag beta-2, "Beta (hotfix 1)" is beta-hotfix-1): change this for each one.
-set(PORT_VERSION "Beta (hotfix 1)")
+set(PORT_VERSION "Beta (hotfix 2)")
 
 # The port is 32-bit: the game code stores pointers in s32/u32 fields.
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
