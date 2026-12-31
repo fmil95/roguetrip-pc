@@ -339,7 +339,8 @@ static struct DIRENTRY *search(struct DIRENTRY *d)
         if (e.state == 0x51 && match(search_pat, e.name))
         {
             memset(d, 0, sizeof(*d));
-            strncpy(d->name, e.name, sizeof(d->name) - 1);
+            /* a name of 20 letters fills it, without an end, as in the BIOS: attr, 0, ends it */
+            memcpy(d->name, e.name, strnlen(e.name, sizeof(d->name)));
             d->size = (long)e.size;
             d->head = search_next;
             search_next++;
