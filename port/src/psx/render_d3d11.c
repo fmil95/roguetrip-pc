@@ -2285,19 +2285,61 @@ static void save_back(void)
     }
 }
 
+/* F12: the part of the window's picture with the game in it, to shot.c. */
+static void take_shot(int x, int y, int w, int h)
+{
+    ID3D11Texture2D *back = NULL, *copy = NULL;
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_MAPPED_SUBRESOURCE m;
+    HRESULT hr = IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back);
+
+    if (SUCCEEDED(hr))
+    {
+        ID3D11Texture2D_GetDesc(back, &d);
+        d.Usage = D3D11_USAGE_STAGING;
+        d.BindFlags = 0;
+        d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        d.MiscFlags = 0;
+        hr = ID3D11Device_CreateTexture2D(dev, &d, NULL, &copy);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)copy, (ID3D11Resource *)back);
+        hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m);
+    }
+    if (SUCCEEDED(hr))
+    {
+        psx_shot_take((const uint8_t *)m.pData + y * m.RowPitch + x * 4, m.RowPitch, w, h);
+        ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
+    }
+    else
+    {
+        psx_log("d3d11: no screenshot (0x%08lx)\n", (unsigned long)hr);
+        psx_shot_take(NULL, 0, 0, 0); /* no more tries */
+    }
+    if (copy != NULL)
+    {
+        ID3D11Texture2D_Release(copy);
+    }
+    if (back != NULL)
+    {
+        ID3D11Texture2D_Release(back);
+    }
+}
+
 void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
 {
     static const float black[4] = {0, 0, 0, 1};
     HWND hwnd = (HWND)window;
     RECT rc;
-    int cw, ch;
+    int cw, ch, vx = 0, vy = 0, vw, vh;
 
     if (!GetClientRect(hwnd, &rc) || rc.right <= 0 || rc.bottom <= 0)
     {
         return; /* minimised */
     }
-    cw = rc.right;
-    ch = rc.bottom;
+    vw = cw = rc.right;
+    vh = ch = rc.bottom;
     if (swap != NULL && swap_hwnd == hwnd && swap_room != NULL && psx_opt_vsync)
     {
         static int late;
@@ -2339,7 +2381,6 @@ void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
     ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     if (on && w > 0 && h > 0)
     {
-        int vx, vy, vw, vh;
         ID3D11ShaderResourceView *srv = whole_vram();
         D3D11_RECT sc;
         Consts c;
@@ -2364,6 +2405,10 @@ void d3d_present(void *window, int on, int x, int y, int w, int h, int rgb24)
         run_pass(ps_present, &sc);
     }
     save_back();
+    if (psx_shot_asked())
+    {
+        take_shot(vx, vy, vw, vh);
+    }
     IDXGISwapChain1_Present(swap, psx_opt_vsync ? 1 : 0, 0);
     LeaveCriticalSection(&lock);
 }

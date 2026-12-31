@@ -52,6 +52,7 @@ static void quit(UINT code)
     {
         ChangeDisplaySettingsExA(NULL, NULL, NULL, 0, NULL);
     }
+    psx_shot_finish();
     ExitProcess(code);
 }
 
@@ -382,6 +383,39 @@ static void paint(HDC dc)
     StretchDIBits(dc, x, y, w, h, 0, 0, frame_w, frame_h, frame_pixels, &frame_info, DIB_RGB_COLORS, SRCCOPY);
 }
 
+/* What paint() shows, without the black around it, for shot.c. */
+static void take_shot(HDC dc)
+{
+    BITMAPINFO info = frame_info;
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP bitmap = NULL;
+    HGDIOBJ old;
+    void *pixels;
+    RECT rc;
+    int x, y, w, h;
+
+    GetClientRect(window, &rc);
+    psx_fit(rc.right, rc.bottom, frame_w, frame_h, &x, &y, &w, &h);
+    if (mem != NULL && w > 0 && h > 0)
+    {
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;
+        bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &pixels, NULL, 0);
+    }
+    if (bitmap != NULL)
+    {
+        old = SelectObject(mem, bitmap);
+        SetStretchBltMode(mem, psx_opt_bilinear ? HALFTONE : COLORONCOLOR);
+        SetBrushOrgEx(mem, 0, 0, NULL);
+        StretchDIBits(mem, 0, 0, w, h, 0, 0, frame_w, frame_h, frame_pixels, &frame_info, DIB_RGB_COLORS, SRCCOPY);
+        GdiFlush();
+        psx_shot_take(pixels, w * 4, w, h);
+        SelectObject(mem, old);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(mem);
+}
+
 /* Exclusive fullscreen: switches the display to the chosen mode. */
 static int set_fullscreen_mode(void)
 {
@@ -589,6 +623,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (wp == VK_F4 && (GetKeyState(VK_MENU) & 0x8000))
             {
                 quit(0);
+            }
+            if (wp == VK_F12)
+            {
+                if (!(lp & (1 << 30))) /* not again while it is held */
+                {
+                    psx_shot_ask();
+                }
+                return 0;
             }
             pad_key(wp, lp, 1);
             return 0;
@@ -852,6 +894,10 @@ static void present(void)
     }
     dc = GetDC(window);
     paint(dc);
+    if (psx_shot_asked())
+    {
+        take_shot(dc);
+    }
     ReleaseDC(window, dc);
 }
 

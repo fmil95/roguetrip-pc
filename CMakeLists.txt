@@ -62,6 +62,7 @@ add_library(psx SHARED
     ${PORT}/src/psx/render.c
     ${PORT}/src/psx/render_soft.c
     ${PORT}/src/psx/render_d3d11.c
+    ${PORT}/src/psx/shot.c
     ${PORT}/src/psx/trace.c
     ${PORT}/src/psx/nullread.c
     ${PORT}/src/psx/vsync.c
@@ -86,7 +87,7 @@ add_library(psx SHARED
 target_compile_options(psx PRIVATE /W3 $<$<CONFIG:Release>:/GS->)
 target_include_directories(psx PUBLIC ${PORT}/include)
 target_compile_definitions(psx PRIVATE PSX_BUILDING_DLL PSX_BUILD="$<CONFIG>")
-target_link_libraries(psx PRIVATE user32 gdi32 winmm xinput dbghelp d3d11 dxgi d3dcompiler dxguid psapi)
+target_link_libraries(psx PRIVATE user32 gdi32 winmm xinput dbghelp d3d11 dxgi d3dcompiler dxguid psapi ole32 windowscodecs)
 
 # ---- roguetrip.exe: the game ------------------------------------------------
 # The decomp's sources as they are: PLATFORM_PC selects the PC paths,

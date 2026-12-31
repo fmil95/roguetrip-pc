@@ -192,6 +192,7 @@ static int pressed_in(const MSG *m)
                 case VK_LWIN:
                 case VK_RWIN:
                 case VK_APPS:
+                case VK_F12: /* takes a screenshot */
                     return 0;
             }
             return (int)(m->wParam & 0xFF);

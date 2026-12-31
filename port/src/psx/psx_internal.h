@@ -35,6 +35,12 @@ void vsync_start(void *window, void *wake);
 int vsync_ticking(void);   /* the monitor's blanks can clock the game's */
 int vsync_take_tick(void); /* a blank came since the last call */ /* platform.c: PutDispEnv switched the display */
 
+/* shot.c: screenshots (F12) */
+void psx_shot_ask(void);
+int psx_shot_asked(void); /* the next picture shown is wanted */
+void psx_shot_take(const void *pixels, int pitch, int w, int h); /* XRGB, copied; pitch in bytes */
+void psx_shot_finish(void); /* waits for what is being written, before the end */
+
 /* trace.c: the performance tracer (trace=1) */
 enum { TR_FRAME, TR_WAIT, TR_TRI, TR_RECT, TR_LINE, TR_FILL, TR_LOAD, TR_MOVE, TR_STORE, TR_SCANOUT, TR_PRESENT, TR_LATE, TR_SHOW, TR_EXACT, TR_ROUNDED, TR_COUNT };
 typedef struct
